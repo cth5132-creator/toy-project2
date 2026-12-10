@@ -27,6 +27,9 @@ import type { RecordsService } from "@/lib/records/types";
 import { getBrowserSound } from "@/lib/sound/browser";
 import { readSoundOn, writeSoundOn } from "@/lib/sound/preference";
 import type { SoundPlayer } from "@/lib/sound/types";
+import { getBrowserHaptics } from "@/lib/haptics/browser";
+import { readVibrationOn, writeVibrationOn } from "@/lib/haptics/preference";
+import type { HapticName, Haptics } from "@/lib/haptics/types";
 import { cn } from "@/lib/utils";
 
 type Screen =
@@ -62,12 +65,14 @@ export function GuestGame({
   records,
   newId = makeId,
   sound,
+  haptics,
 }: {
   random?: Random;
   auth?: AuthService;
   records?: RecordsService;
   newId?: () => string;
   sound?: SoundPlayer;
+  haptics?: Haptics;
 }) {
   const [screen, setScreen] = useState<Screen>("start");
   const screenRef = useRef<Screen>("start");
@@ -103,6 +108,34 @@ export function GuestGame({
     }),
     [sound]
   );
+  // 진동. 낼 수 없는 기기에서는 버튼도 보이지 않는다.
+  const [canVibrate, setCanVibrate] = useState(false);
+  const [vibrationOn, setVibrationOn] = useState(true);
+  const vibrationOnRef = useRef(true);
+  const vibrate = useMemo(
+    () => (name: HapticName) => {
+      if (vibrationOnRef.current) (haptics ?? getBrowserHaptics()).vibrate(name);
+    },
+    [haptics]
+  );
+  useEffect(() => {
+    const on = readVibrationOn();
+    vibrationOnRef.current = on;
+    const can = (haptics ?? getBrowserHaptics()).supported();
+    queueMicrotask(() => {
+      setVibrationOn(on);
+      setCanVibrate(can);
+    });
+  }, [haptics]);
+
+  function toggleVibration() {
+    const next = !vibrationOn;
+    vibrationOnRef.current = next;
+    setVibrationOn(next);
+    writeVibrationOn(next);
+    if (next) (haptics ?? getBrowserHaptics()).vibrate("enable");
+  }
+
   useEffect(() => {
     const on = readSoundOn();
     soundOnRef.current = on;
@@ -192,6 +225,9 @@ export function GuestGame({
           onStart={startNew}
           soundOn={soundOn}
           onToggleSound={toggleSound}
+          canVibrate={canVibrate}
+          vibrationOn={vibrationOn}
+          onToggleVibration={toggleVibration}
           onLogin={() => setScreen("login")}
           onLogout={() => service().signOut()}
           onLeaderboard={() => open("leaderboard")}
@@ -240,10 +276,16 @@ export function GuestGame({
           key={roundKey}
           random={random}
           sound={player}
+          vibrate={vibrate}
           soundOn={soundOn}
           onToggleSound={toggleSound}
+          canVibrate={canVibrate}
+          vibrationOn={vibrationOn}
+          onToggleVibration={toggleVibration}
           onEnd={(r) => {
             player.play("end");
+            // 시말서 3장으로 끝날 때는 그 순간의 시말서 진동만 난다.
+            if (r.reason !== "strikes") vibrate("end");
             setResult(r);
             setScreen("result");
             if (authState.status === "signedIn") {
@@ -289,13 +331,51 @@ export function GuestGame({
   );
 }
 
-function SoundToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+type Toggles = {
+  soundOn: boolean;
+  onToggleSound: () => void;
+  canVibrate: boolean;
+  vibrationOn: boolean;
+  onToggleVibration: () => void;
+};
+
+function Toggle({
+  label,
+  on,
+  action,
+  onToggle,
+}: {
+  label: string;
+  on: boolean;
+  action: string;
+  onToggle: () => void;
+}) {
   return (
-    <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
-      <span>효과음 {on ? "켜짐" : "꺼짐"}</span>
+    <div className="flex items-center gap-1">
+      <span>
+        {label} {on ? "켜짐" : "꺼짐"}
+      </span>
       <Button variant="ghost" size="sm" onClick={onToggle}>
-        {on ? "소리 끄기" : "소리 켜기"}
+        {action} {on ? "끄기" : "켜기"}
       </Button>
+    </div>
+  );
+}
+
+// 효과음과 진동 켜기·끄기. 진동은 낼 수 있는 기기에서만 보인다.
+function SoundToggle({
+  soundOn,
+  onToggleSound,
+  canVibrate,
+  vibrationOn,
+  onToggleVibration,
+}: Toggles) {
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-x-3 text-xs text-muted-foreground">
+      <Toggle label="효과음" on={soundOn} action="소리" onToggle={onToggleSound} />
+      {canVibrate && (
+        <Toggle label="진동" on={vibrationOn} action="진동" onToggle={onToggleVibration} />
+      )}
     </div>
   );
 }
@@ -304,16 +384,17 @@ function StartScreen({
   authState,
   soundOn,
   onToggleSound,
+  canVibrate,
+  vibrationOn,
+  onToggleVibration,
   onStart,
   onLogin,
   onLogout,
   onLeaderboard,
   onRecords,
   onNickname,
-}: {
+}: Toggles & {
   authState: AuthState;
-  soundOn: boolean;
-  onToggleSound: () => void;
   onStart: () => void;
   onLogin: () => void;
   onLogout: () => void;
@@ -346,7 +427,13 @@ function StartScreen({
           </>
         )}
       </div>
-      <SoundToggle on={soundOn} onToggle={onToggleSound} />
+      <SoundToggle
+        soundOn={soundOn}
+        onToggleSound={onToggleSound}
+        canVibrate={canVibrate}
+        vibrationOn={vibrationOn}
+        onToggleVibration={onToggleVibration}
+      />
       <div className="grid justify-items-center gap-2.5 text-center">
         <div
           aria-hidden="true"
@@ -430,14 +517,17 @@ function strikeDots(strikes: number) {
 function PlayScreen({
   random,
   sound,
+  vibrate,
   soundOn,
   onToggleSound,
+  canVibrate,
+  vibrationOn,
+  onToggleVibration,
   onEnd,
-}: {
+}: Toggles & {
   random: Random;
   sound: SoundPlayer;
-  soundOn: boolean;
-  onToggleSound: () => void;
+  vibrate: (name: HapticName) => void;
   onEnd: (result: Result) => void;
 }) {
   const [round, setRound] = useState(() =>
@@ -475,6 +565,7 @@ function PlayScreen({
     }
     sound.play(round.stamped === "reject" ? "reject" : "stamp");
     sound.play(f.kind === "good" ? "good" : "bad", 0.09);
+    vibrate(f.kind === "good" ? "tap" : "bad");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 판정 객체가 바뀔 때만 소리를 낸다.
   }, [round.feedback]);
 
@@ -516,7 +607,13 @@ function PlayScreen({
           {strikeDots(round.strikes)}
         </Stat>
       </div>
-      <SoundToggle on={soundOn} onToggle={onToggleSound} />
+      <SoundToggle
+        soundOn={soundOn}
+        onToggleSound={onToggleSound}
+        canVibrate={canVibrate}
+        vibrationOn={vibrationOn}
+        onToggleVibration={onToggleVibration}
+      />
 
       <section className="rounded-lg border px-3 py-2 text-[13px]">
         <h3 className="mb-1 text-xs font-semibold text-muted-foreground">
