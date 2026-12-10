@@ -1,0 +1,260 @@
+export type RuleKey = "sign" | "amount" | "date" | "recipient";
+export type Action = "approve" | "reject";
+export type EndReason = "time" | "strikes";
+export type Random = () => number;
+
+export type ApprovalDocument = {
+  title: string;
+  drafter: string;
+  amount: number;
+  writtenOn: Date;
+  recipient: string;
+  signature: string | null;
+  violation: RuleKey | null;
+  limitMs: number;
+};
+
+export type Feedback = {
+  kind: "good" | "bad" | "miss";
+  text: string;
+};
+
+export type Round = {
+  startedAt: number;
+  today: Date;
+  rand: Random;
+  stage: number;
+  score: number;
+  strikes: number;
+  correct: number;
+  handled: number;
+  missed: number;
+  doc: ApprovalDocument;
+  docShownAt: number;
+  stamped: Action | null;
+  feedback: Feedback | null;
+  feedbackUntil: number;
+  over: EndReason | null;
+};
+
+export type Result = {
+  reason: EndReason;
+  score: number;
+  accuracy: number | null;
+  correct: number;
+  handled: number;
+  strikes: number;
+  missed: number;
+};
+
+export const ROUND_MS = 60_000;
+export const MAX_STRIKES = 3;
+const STAGE_MS = 15_000;
+const FEEDBACK_MS = 700;
+const PENALTY = 20;
+const AMOUNT_LIMIT = 1_000_000;
+
+const STAGES = [
+  { limitMs: 4000, trapRatio: 0.3, gain: 10 },
+  { limitMs: 3200, trapRatio: 0.4, gain: 20 },
+  { limitMs: 2600, trapRatio: 0.5, gain: 30 },
+  { limitMs: 2100, trapRatio: 0.55, gain: 40 },
+];
+const RULE_KEYS: RuleKey[] = ["sign", "amount", "date", "recipient"];
+const REASONS: Record<RuleKey, string> = {
+  sign: "담당자 서명 누락",
+  amount: "금액 한도 초과",
+  date: "작성일이 오늘 이후",
+  recipient: "수신처가 재무팀이 아님",
+};
+
+const TITLES = [
+  "출장비 정산서",
+  "비품 구매 요청서",
+  "회식비 청구서",
+  "교육비 지원 신청서",
+  "외주 용역 계약 품의서",
+  "택시비 영수증 정산",
+  "사무용 의자 교체 품의",
+];
+const DRAFTERS = [
+  "김민준 대리",
+  "이서연 사원",
+  "박지훈 과장",
+  "최수아 주임",
+  "정도윤 차장",
+  "한예린 사원",
+  "오세훈 대리",
+];
+const WRONG_RECIPIENTS = ["총무팀", "인사팀", "영업2팀"];
+
+const pick = <T,>(items: T[], rand: Random): T =>
+  items[Math.floor(rand() * items.length)];
+
+function addDays(base: Date, days: number): Date {
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
+}
+
+export function stageAt(elapsedMs: number): number {
+  return Math.min(
+    STAGES.length - 1,
+    Math.max(0, Math.floor(elapsedMs / STAGE_MS))
+  );
+}
+
+export function approvalRules(stage: number, today: Date): string[] {
+  const rules = [
+    "담당자 서명이 있어야 합니다",
+    "금액이 1,000,000원 이하여야 합니다",
+    `작성일이 오늘(${today.getMonth() + 1}월 ${today.getDate()}일) 이후면 안 됩니다`,
+    "수신처가 재무팀이어야 합니다",
+  ];
+  return rules.slice(0, stage + 1);
+}
+
+export function makeDocument(
+  stage: number,
+  rand: Random,
+  today: Date
+): ApprovalDocument {
+  const { limitMs, trapRatio } = STAGES[stage];
+  const drafter = pick(DRAFTERS, rand);
+  const doc: ApprovalDocument = {
+    title: pick(TITLES, rand),
+    drafter,
+    amount: 30_000 + Math.floor((rand() * 920_000) / 100) * 100,
+    writtenOn: addDays(today, -Math.floor(rand() * 10)),
+    recipient: "재무팀",
+    signature: drafter.split(" ")[0],
+    violation: null,
+    limitMs,
+  };
+  if (rand() < trapRatio) {
+    const violation = pick(RULE_KEYS.slice(0, stage + 1), rand);
+    doc.violation = violation;
+    if (violation === "sign") doc.signature = null;
+    if (violation === "amount") {
+      doc.amount =
+        AMOUNT_LIMIT + 100 + Math.floor((rand() * 3_000_000) / 100) * 100;
+    }
+    if (violation === "date") {
+      doc.writtenOn = addDays(today, 1 + Math.floor(rand() * 14));
+    }
+    if (violation === "recipient") {
+      doc.recipient = pick(WRONG_RECIPIENTS, rand);
+    }
+  }
+  return doc;
+}
+
+export function startRound(now: number, rand: Random, today: Date): Round {
+  return {
+    startedAt: now,
+    today,
+    rand,
+    stage: 0,
+    score: 0,
+    strikes: 0,
+    correct: 0,
+    handled: 0,
+    missed: 0,
+    doc: makeDocument(0, rand, today),
+    docShownAt: now,
+    stamped: null,
+    feedback: null,
+    feedbackUntil: 0,
+    over: null,
+  };
+}
+
+export function advance(round: Round, now: number): Round {
+  if (round.over) return round;
+  const elapsed = now - round.startedAt;
+  const stage = stageAt(elapsed);
+  let next = stage === round.stage ? round : { ...round, stage };
+
+  if (elapsed >= ROUND_MS) {
+    return { ...next, over: next.strikes >= MAX_STRIKES ? "strikes" : "time" };
+  }
+
+  if (next.feedback) {
+    if (now < next.feedbackUntil) return next;
+    if (next.strikes >= MAX_STRIKES) return { ...next, over: "strikes" };
+    return {
+      ...next,
+      doc: makeDocument(stage, next.rand, next.today),
+      docShownAt: now,
+      stamped: null,
+      feedback: null,
+    };
+  }
+
+  if (now - next.docShownAt >= next.doc.limitMs) {
+    next = {
+      ...next,
+      missed: next.missed + 1,
+      feedback: {
+        kind: "miss",
+        text: "놓친 서류 · 점수와 시말서는 그대로입니다",
+      },
+      feedbackUntil: now + FEEDBACK_MS,
+    };
+  }
+  return next;
+}
+
+export function stamp(round: Round, action: Action, now: number): Round {
+  if (round.over || round.feedback) return round;
+  const { doc } = round;
+  const trap = doc.violation !== null;
+  const right = (action === "approve") !== trap;
+  const base = {
+    ...round,
+    handled: round.handled + 1,
+    stamped: action,
+    feedbackUntil: now + FEEDBACK_MS,
+  };
+
+  if (right) {
+    const gain = STAGES[round.stage].gain;
+    return {
+      ...base,
+      score: round.score + gain,
+      correct: round.correct + 1,
+      feedback: {
+        kind: "good",
+        text:
+          action === "approve"
+            ? `+${gain}점 · 정상 서류에 도장`
+            : `+${gain}점 · 함정 서류 반려: ${REASONS[doc.violation!]}`,
+      },
+    };
+  }
+  return {
+    ...base,
+    score: Math.max(0, round.score - PENALTY),
+    strikes: round.strikes + 1,
+    feedback: {
+      kind: "bad",
+      text:
+        action === "approve"
+          ? `시말서! ${REASONS[doc.violation!]} 서류에 도장 (−${PENALTY})`
+          : `시말서! 규정에 맞는 정상 서류를 반려 (−${PENALTY})`,
+    },
+  };
+}
+
+export function summarize(round: Round): Result {
+  return {
+    reason: round.over ?? "time",
+    score: round.score,
+    accuracy:
+      round.handled === 0
+        ? null
+        : Math.round((round.correct / round.handled) * 100),
+    correct: round.correct,
+    handled: round.handled,
+    strikes: round.strikes,
+    missed: round.missed,
+  };
+}

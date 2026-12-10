@@ -128,3 +128,13 @@
     @apply font-sans;
   }
 }
+
+@keyframes rule-flash {
+  0%,
+  60% {
+    color: var(--destructive);
+  }
+  100% {
+    color: inherit;
+  }
+}
