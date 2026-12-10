@@ -11,7 +11,9 @@ export type SignInResult =
 export type AuthState =
   | { status: "loading" }
   | { status: "signedOut" }
-  | { status: "signedIn"; nickname: string };
+  | { status: "signedIn"; nickname: string }
+  // 설정이 없거나 서비스를 만들 수 없을 때. 로그인 없이 게임만 할 수 있다.
+  | { status: "unavailable" };
 
 export type AuthService = {
   watch(listener: (state: AuthState) => void): () => void;

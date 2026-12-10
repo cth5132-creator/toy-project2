@@ -45,7 +45,14 @@ export function GuestGame({
   const serviceRef = useRef<AuthService | null>(auth ?? null);
   const service = () => (serviceRef.current ??= getBrowserAuth());
 
-  useEffect(() => service().watch(setAuthState), []);
+  useEffect(() => {
+    try {
+      return service().watch(setAuthState);
+    } catch {
+      // Supabase 설정이 없어도 비로그인 플레이는 막지 않는다.
+      queueMicrotask(() => setAuthState({ status: "unavailable" }));
+    }
+  }, []);
   // 한 판마다 key가 바뀌어 모든 값이 초기화된 새 판이 시작된다.
   const [roundKey, setRoundKey] = useState(0);
 
@@ -100,6 +107,7 @@ export function GuestGame({
         <ResultScreen
           result={result}
           signedIn={authState.status === "signedIn"}
+          canLogin={authState.status !== "unavailable"}
           onLogin={() => setScreen("login")}
           onRetry={startNew}
           onQuit={() => setScreen("start")}
@@ -386,12 +394,14 @@ function DocumentView({
 function ResultScreen({
   result,
   signedIn,
+  canLogin,
   onLogin,
   onRetry,
   onQuit,
 }: {
   result: Result;
   signedIn: boolean;
+  canLogin: boolean;
   onLogin: () => void;
   onRetry: () => void;
   onQuit: () => void;
@@ -435,13 +445,15 @@ function ResultScreen({
       {!signedIn && (
         <p className="text-center text-xs text-muted-foreground">
           로그인하지 않은 플레이는 기록되지 않습니다.{" "}
-          <button
-            type="button"
-            className="font-semibold text-foreground underline underline-offset-3"
-            onClick={onLogin}
-          >
-            로그인
-          </button>
+          {canLogin && (
+            <button
+              type="button"
+              className="font-semibold text-foreground underline underline-offset-3"
+              onClick={onLogin}
+            >
+              로그인
+            </button>
+          )}
         </p>
       )}
       <div className="sticky bottom-0 mt-auto grid gap-2 bg-background pt-2 pb-4">

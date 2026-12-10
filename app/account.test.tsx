@@ -118,6 +118,32 @@ describe("시작 화면의 계정 표시", () => {
   });
 });
 
+describe("로그인을 쓸 수 없을 때", () => {
+  function brokenAuth(): AuthService {
+    return {
+      watch() {
+        throw new Error("Supabase 설정이 없습니다");
+      },
+      signIn: vi.fn(),
+      signUp: vi.fn(),
+      signOut: vi.fn(),
+    } as unknown as AuthService;
+  }
+
+  test("로그인 서비스를 만들 수 없어도 시작 화면과 한 판 플레이는 그대로 동작한다", async () => {
+    render(<GuestGame random={NORMAL} auth={brokenAuth()} />);
+    await act(async () => {});
+    expect(button("게임 시작")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "로그인" })).toBeNull();
+    reachResult();
+    expect(screen.getByText("시말서 3장 — 즉시 종료")).toBeInTheDocument();
+    expect(
+      screen.getByText(/로그인하지 않은 플레이는 기록되지 않습니다\./)
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "로그인" })).toBeNull();
+  });
+});
+
 describe("로그인 화면", () => {
   test("로그인 버튼으로 로그인 화면이 열리고 돌아가기로 시작 화면에 돌아간다", () => {
     render(<GuestGame random={NORMAL} auth={fakeAuth()} />);
