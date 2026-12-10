@@ -3,15 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import { LoginScreen, SignupScreen } from "@/components/auth/account-screens";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { LeaderboardScreen, RecordsScreen } from "@/components/records/record-screens";
 import {
   advance,
   approvalRules,
@@ -27,16 +22,46 @@ import {
 } from "@/lib/game/round";
 import { getBrowserAuth } from "@/lib/auth/browser";
 import type { AuthService, AuthState } from "@/lib/auth/types";
+import { getBrowserRecords } from "@/lib/records/browser";
+import type { RecordsService } from "@/lib/records/types";
 import { cn } from "@/lib/utils";
 
-type Screen = "start" | "play" | "result" | "login" | "signup";
+type Screen =
+  | "start"
+  | "play"
+  | "result"
+  | "login"
+  | "signup"
+  | "leaderboard"
+  | "records";
+
+// 결과 화면의 저장 상태. 결과 화면을 떠났다 돌아와도 유지된다.
+type SaveState =
+  | { status: "idle" }
+  | { status: "saving" }
+  | { status: "saved"; previousBest: number | null }
+  | { status: "failed" };
+
+// crypto.randomUUID는 보안 컨텍스트(https, localhost)에서만 있어, 아니면 직접 만든다.
+function makeId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
 export function GuestGame({
   random = Math.random,
   auth,
+  records,
+  newId = makeId,
 }: {
   random?: Random;
   auth?: AuthService;
+  records?: RecordsService;
+  newId?: () => string;
 }) {
   const [screen, setScreen] = useState<Screen>("start");
   const [result, setResult] = useState<Result | null>(null);
@@ -44,6 +69,13 @@ export function GuestGame({
   // 브라우저에서 처음 필요할 때 만든다. 서버 렌더링 중에는 부르지 않는다.
   const serviceRef = useRef<AuthService | null>(auth ?? null);
   const service = () => (serviceRef.current ??= getBrowserAuth());
+  const recordsRef = useRef<RecordsService | null>(records ?? null);
+  const recordsService = () => (recordsRef.current ??= getBrowserRecords());
+  const [save, setSave] = useState<SaveState>({ status: "idle" });
+  // 저장 중인 판. 다시 시도하면 같은 id로 보내 한 판이 두 번 저장되지 않게 한다.
+  const pendingRef = useRef<{ id: string; result: Result } | null>(null);
+  // 순위표와 내 기록의 [돌아가기]가 돌아갈 화면.
+  const [origin, setOrigin] = useState<"start" | "result">("start");
 
   useEffect(() => {
     try {
@@ -57,8 +89,47 @@ export function GuestGame({
   const [roundKey, setRoundKey] = useState(0);
 
   function startNew() {
+    pendingRef.current = null;
+    setSave({ status: "idle" });
     setRoundKey((k) => k + 1);
     setScreen("play");
+  }
+
+  function quit() {
+    pendingRef.current = null;
+    setSave({ status: "idle" });
+    setScreen("start");
+  }
+
+  function persist() {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    setSave({ status: "saving" });
+    let outcome;
+    try {
+      const { score, correct, handled, strikes, missed, reason } = pending.result;
+      outcome = recordsService().save({
+        id: pending.id,
+        score,
+        correct,
+        handled,
+        strikes,
+        missed,
+        reason,
+      });
+    } catch {
+      outcome = Promise.resolve({ ok: false as const });
+    }
+    outcome.then((r) => {
+      // 그사이 다른 판이 시작되었거나 결과 화면을 떠났으면 무시한다.
+      if (pendingRef.current?.id !== pending.id) return;
+      setSave(r.ok ? { status: "saved", previousBest: r.previousBest } : { status: "failed" });
+    });
+  }
+
+  function open(target: "leaderboard" | "records") {
+    setOrigin(screen === "result" ? "result" : "start");
+    setScreen(target);
   }
 
   return (
@@ -69,6 +140,8 @@ export function GuestGame({
           onStart={startNew}
           onLogin={() => setScreen("login")}
           onLogout={() => service().signOut()}
+          onLeaderboard={() => open("leaderboard")}
+          onRecords={() => open("records")}
         />
       )}
       {screen === "login" && (
@@ -100,6 +173,10 @@ export function GuestGame({
           onEnd={(r) => {
             setResult(r);
             setScreen("result");
+            if (authState.status === "signedIn") {
+              pendingRef.current = { id: newId(), result: r };
+              persist();
+            }
           }}
         />
       )}
@@ -109,8 +186,30 @@ export function GuestGame({
           signedIn={authState.status === "signedIn"}
           canLogin={authState.status !== "unavailable"}
           onLogin={() => setScreen("login")}
+          save={save}
+          onRetrySave={persist}
+          onLeaderboard={() => open("leaderboard")}
           onRetry={startNew}
-          onQuit={() => setScreen("start")}
+          onQuit={quit}
+        />
+      )}
+      {screen === "leaderboard" && (
+        <LeaderboardScreen
+          records={recordsService}
+          signedIn={authState.status === "signedIn"}
+          canLogin={authState.status !== "unavailable"}
+          onBack={() => setScreen(origin === "result" && result ? "result" : "start")}
+          onLogin={() => setScreen("login")}
+          onStart={startNew}
+        />
+      )}
+      {screen === "records" && authState.status === "signedIn" && (
+        <RecordsScreen
+          records={recordsService}
+          nickname={authState.nickname}
+          onBack={() => setScreen(origin === "result" && result ? "result" : "start")}
+          onLeaderboard={() => open("leaderboard")}
+          onStart={startNew}
         />
       )}
     </main>
@@ -122,11 +221,15 @@ function StartScreen({
   onStart,
   onLogin,
   onLogout,
+  onLeaderboard,
+  onRecords,
 }: {
   authState: AuthState;
   onStart: () => void;
   onLogin: () => void;
   onLogout: () => void;
+  onLeaderboard: () => void;
+  onRecords: () => void;
 }) {
   return (
     <div className="flex flex-1 flex-col gap-5 pt-2">
@@ -176,10 +279,24 @@ function StartScreen({
           잘못 처리하면 시말서. <strong>3장</strong>이면 바로 끝납니다.
         </li>
       </ul>
-      <div className="sticky bottom-0 mt-auto bg-background pt-2 pb-4">
+      <div className="sticky bottom-0 mt-auto grid gap-2 bg-background pt-2 pb-4">
         <Button size="lg" className="h-16 w-full text-xl" onClick={onStart}>
           게임 시작
         </Button>
+        {authState.status === "signedIn" ? (
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="outline" size="lg" className="h-12" onClick={onLeaderboard}>
+              순위표
+            </Button>
+            <Button variant="outline" size="lg" className="h-12" onClick={onRecords}>
+              내 기록
+            </Button>
+          </div>
+        ) : (
+          <Button variant="outline" size="lg" className="h-12 w-full" onClick={onLeaderboard}>
+            순위표
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -396,6 +513,9 @@ function ResultScreen({
   signedIn,
   canLogin,
   onLogin,
+  save,
+  onRetrySave,
+  onLeaderboard,
   onRetry,
   onQuit,
 }: {
@@ -403,10 +523,12 @@ function ResultScreen({
   signedIn: boolean;
   canLogin: boolean;
   onLogin: () => void;
+  save: SaveState;
+  onRetrySave: () => void;
+  onLeaderboard: () => void;
   onRetry: () => void;
   onQuit: () => void;
 }) {
-  const [rankOpen, setRankOpen] = useState(false);
   const byStrikes = result.reason === "strikes";
 
   return (
@@ -432,6 +554,7 @@ function ResultScreen({
         </strong>
         <span>점</span>
       </div>
+      {signedIn && <SaveStatus save={save} score={result.score} onRetry={onRetrySave} />}
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border">
         <Summary label="정확도">
           {result.accuracy === null ? "–" : `${result.accuracy}%`}
@@ -463,29 +586,69 @@ function ResultScreen({
         <Button
           variant="outline"
           className="h-16 text-xl"
-          onClick={() => setRankOpen(true)}
+          onClick={onLeaderboard}
         >
-          랭킹 확인
+          순위표
         </Button>
         <Button variant="ghost" onClick={onQuit}>
           그만하기
         </Button>
       </div>
-
-      <Dialog open={rankOpen} onOpenChange={setRankOpen}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>순위표 준비 중</DialogTitle>
-            <DialogDescription>
-              전체 순위표와 내 기록은 로그인 기능과 함께 열릴 예정입니다.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button onClick={() => setRankOpen(false)}>확인</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
+  );
+}
+
+function SaveStatus({
+  save,
+  score,
+  onRetry,
+}: {
+  save: SaveState;
+  score: number;
+  onRetry: () => void;
+}) {
+  if (save.status === "failed") {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription className="grid justify-items-start gap-2">
+          <span>기록을 저장하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.</span>
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            다시 시도
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  const base = "flex min-h-7 items-center justify-center gap-2 text-sm text-muted-foreground";
+  if (save.status === "saved") {
+    const improved = save.previousBest !== null && score > save.previousBest;
+    return (
+      <p role="status" className={base}>
+        {improved ? (
+          <>
+            <Badge>최고 기록 갱신</Badge>
+            <b className="font-semibold text-foreground">
+              이전 최고 {save.previousBest}점
+            </b>
+          </>
+        ) : (
+          <b className="font-semibold text-foreground">기록에 저장했어요</b>
+        )}
+      </p>
+    );
+  }
+  return (
+    <p role="status" className={base}>
+      {save.status === "saving" && (
+        <>
+          <span
+            aria-hidden="true"
+            className="size-3.5 animate-spin rounded-full border-2 border-border border-t-foreground"
+          />
+          기록을 저장하는 중…
+        </>
+      )}
+    </p>
   );
 }
 

@@ -17,6 +17,14 @@ vi.mock("@/lib/auth/browser", () => ({
   }),
 }));
 
+vi.mock("@/lib/records/browser", () => ({
+  getBrowserRecords: () => ({
+    save: async () => ({ ok: true, previousBest: null }),
+    leaderboard: async () => ({ ok: true, data: { top: [], outside: null } }),
+    myRecords: async () => ({ ok: true, data: { best: null, plays: [] } }),
+  }),
+}));
+
 const NORMAL = () => 0.99; // 항상 정상 서류
 
 function stat(name: string) {
@@ -180,15 +188,13 @@ describe("결과 화면", () => {
     expect(screen.getByRole("button", { name: "게임 시작" })).toBeInTheDocument();
   });
 
-  test("랭킹 확인은 순위표 준비 중 안내 창을 열고, 확인으로 닫으면 결과 화면이 그대로 남는다", () => {
+  test("결과 화면의 순위표 버튼은 안내 창 없이 순위표 화면으로 이동한다", () => {
     render(<GuestGame random={NORMAL} />);
     playToStrikeEnd();
-    fireEvent.click(screen.getByRole("button", { name: "랭킹 확인" }));
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("순위표 준비 중");
-    fireEvent.click(within(dialog).getByRole("button", { name: "확인" }));
+    expect(screen.queryByRole("button", { name: "랭킹 확인" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "순위표" }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByText("시말서 3장 — 즉시 종료")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "순위표" })).toBeInTheDocument();
   });
 
   test("한 판의 결과는 브라우저 저장소에 남지 않는다", () => {
