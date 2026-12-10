@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { LoginScreen, SignupScreen } from "@/components/auth/account-screens";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -24,13 +25,27 @@ import {
   type Random,
   type Result,
 } from "@/lib/game/round";
+import { getBrowserAuth } from "@/lib/auth/browser";
+import type { AuthService, AuthState } from "@/lib/auth/types";
 import { cn } from "@/lib/utils";
 
-type Screen = "start" | "play" | "result";
+type Screen = "start" | "play" | "result" | "login" | "signup";
 
-export function GuestGame({ random = Math.random }: { random?: Random }) {
+export function GuestGame({
+  random = Math.random,
+  auth,
+}: {
+  random?: Random;
+  auth?: AuthService;
+}) {
   const [screen, setScreen] = useState<Screen>("start");
   const [result, setResult] = useState<Result | null>(null);
+  const [authState, setAuthState] = useState<AuthState>({ status: "loading" });
+  // 브라우저에서 처음 필요할 때 만든다. 서버 렌더링 중에는 부르지 않는다.
+  const serviceRef = useRef<AuthService | null>(auth ?? null);
+  const service = () => (serviceRef.current ??= getBrowserAuth());
+
+  useEffect(() => service().watch(setAuthState), []);
   // 한 판마다 key가 바뀌어 모든 값이 초기화된 새 판이 시작된다.
   const [roundKey, setRoundKey] = useState(0);
 
@@ -41,7 +56,36 @@ export function GuestGame({ random = Math.random }: { random?: Random }) {
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-1 flex-col px-4 pt-4 select-none [touch-action:manipulation]">
-      {screen === "start" && <StartScreen onStart={startNew} />}
+      {screen === "start" && (
+        <StartScreen
+          authState={authState}
+          onStart={startNew}
+          onLogin={() => setScreen("login")}
+          onLogout={() => service().signOut()}
+        />
+      )}
+      {screen === "login" && (
+        <LoginScreen
+          onBack={() => setScreen("start")}
+          onSignup={() => setScreen("signup")}
+          onSubmit={async (email, password) => {
+            const result = await service().signIn(email, password);
+            if (result.ok) setScreen("start");
+            return result;
+          }}
+        />
+      )}
+      {screen === "signup" && (
+        <SignupScreen
+          onBack={() => setScreen("start")}
+          onLogin={() => setScreen("login")}
+          onSubmit={async (input) => {
+            const result = await service().signUp(input);
+            if (result.ok) setScreen("start");
+            return result;
+          }}
+        />
+      )}
       {screen === "play" && (
         <PlayScreen
           key={roundKey}
@@ -55,6 +99,8 @@ export function GuestGame({ random = Math.random }: { random?: Random }) {
       {screen === "result" && result && (
         <ResultScreen
           result={result}
+          signedIn={authState.status === "signedIn"}
+          onLogin={() => setScreen("login")}
           onRetry={startNew}
           onQuit={() => setScreen("start")}
         />
@@ -63,9 +109,39 @@ export function GuestGame({ random = Math.random }: { random?: Random }) {
   );
 }
 
-function StartScreen({ onStart }: { onStart: () => void }) {
+function StartScreen({
+  authState,
+  onStart,
+  onLogin,
+  onLogout,
+}: {
+  authState: AuthState;
+  onStart: () => void;
+  onLogin: () => void;
+  onLogout: () => void;
+}) {
   return (
-    <div className="flex flex-1 flex-col gap-5 pt-6">
+    <div className="flex flex-1 flex-col gap-5 pt-2">
+      <div className="flex min-h-9 items-center justify-end gap-2 text-sm">
+        {authState.status === "signedOut" && (
+          <Button variant="outline" size="sm" onClick={onLogin}>
+            로그인
+          </Button>
+        )}
+        {authState.status === "signedIn" && (
+          <>
+            <span className="text-muted-foreground">
+              <b className="font-semibold text-foreground">
+                {authState.nickname}
+              </b>{" "}
+              님
+            </span>
+            <Button variant="ghost" size="sm" onClick={onLogout}>
+              로그아웃
+            </Button>
+          </>
+        )}
+      </div>
       <div className="grid justify-items-center gap-2.5 text-center">
         <div
           aria-hidden="true"
@@ -309,10 +385,14 @@ function DocumentView({
 
 function ResultScreen({
   result,
+  signedIn,
+  onLogin,
   onRetry,
   onQuit,
 }: {
   result: Result;
+  signedIn: boolean;
+  onLogin: () => void;
   onRetry: () => void;
   onQuit: () => void;
 }) {
@@ -352,9 +432,18 @@ function ResultScreen({
         <Summary label="시말서">{strikeDots(result.strikes)}</Summary>
         <Summary label="놓친 서류">{`${result.missed}장`}</Summary>
       </dl>
-      <p className="text-center text-xs text-muted-foreground">
-        로그인하지 않은 플레이는 기록되지 않습니다.
-      </p>
+      {!signedIn && (
+        <p className="text-center text-xs text-muted-foreground">
+          로그인하지 않은 플레이는 기록되지 않습니다.{" "}
+          <button
+            type="button"
+            className="font-semibold text-foreground underline underline-offset-3"
+            onClick={onLogin}
+          >
+            로그인
+          </button>
+        </p>
+      )}
       <div className="sticky bottom-0 mt-auto grid gap-2 bg-background pt-2 pb-4">
         <Button className="h-16 text-xl" onClick={onRetry}>
           한 판 더
