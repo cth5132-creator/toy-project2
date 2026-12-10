@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { GuestGame } from "@/components/game/guest-game";
 import type {
   AuthService,
+  ChangeNicknameResult,
   AuthState,
   SignInResult,
   SignUpInput,
@@ -24,6 +25,7 @@ function fakeAuth(
   overrides: {
     signIn?: SignInResult;
     signUp?: SignUpResult;
+    change?: ChangeNicknameResult;
   } = {}
 ) {
   let listener: ((s: AuthState) => void) | null = null;
@@ -45,6 +47,9 @@ function fakeAuth(
       return result;
     }),
     signUp,
+    changeNickname: vi.fn(async (nickname: string): Promise<ChangeNicknameResult> => {
+      return overrides.change ?? { ok: true, nickname: nickname.trim() };
+    }),
     signOut: vi.fn(async () => {
       set({ status: "signedOut" });
     }),
@@ -321,5 +326,126 @@ describe("결과 화면의 로그인 진입점", () => {
     await submit("로그인");
     await waitFor(() => expect(button("게임 시작")).toBeInTheDocument());
     expect(screen.getByText("도장왕")).toBeInTheDocument();
+  });
+});
+
+describe("닉네임 변경", () => {
+  const SIGNED_IN: AuthState = { status: "signedIn", nickname: "도장왕" };
+  function openChange(auth: AuthService) {
+    render(<GuestGame random={NORMAL} auth={auth} />);
+    fireEvent.click(button("닉네임 변경"));
+  }
+
+  test("로그인한 시작 화면에만 닉네임 변경 버튼이 있다", () => {
+    const { unmount } = render(<GuestGame random={NORMAL} auth={fakeAuth(SIGNED_IN)} />);
+    expect(button("닉네임 변경")).toBeInTheDocument();
+    unmount();
+    render(<GuestGame random={NORMAL} auth={fakeAuth()} />);
+    expect(screen.queryByRole("button", { name: "닉네임 변경" })).toBeNull();
+  });
+
+  test("변경 화면에는 지금 닉네임이 채워진 입력과 저장, 돌아가기가 있고 12자까지만 입력된다", () => {
+    openChange(fakeAuth(SIGNED_IN));
+    expect(screen.getByRole("heading", { level: 1, name: "닉네임 변경" })).toBeInTheDocument();
+    expect(screen.getByLabelText("닉네임")).toHaveValue("도장왕");
+    expect(screen.getByLabelText("닉네임")).toHaveAttribute("maxlength", "12");
+    expect(button("저장")).toBeInTheDocument();
+    fireEvent.click(button("← 돌아가기"));
+    expect(button("게임 시작")).toBeInTheDocument();
+    expect(screen.getByText("도장왕")).toBeInTheDocument();
+  });
+
+  test("새 닉네임을 저장하면 시작 화면으로 돌아와 새 닉네임이 보인다", async () => {
+    const auth = fakeAuth(SIGNED_IN);
+    openChange(auth);
+    fill("닉네임", "  새이름 ");
+    await submit("저장");
+    expect(auth.changeNickname).toHaveBeenCalledWith("  새이름 ");
+    expect(button("게임 시작")).toBeInTheDocument();
+    expect(screen.getByText("새이름")).toBeInTheDocument();
+    expect(screen.queryByText("도장왕")).toBeNull();
+  });
+
+  test("길이가 맞지 않으면 오류가 보이고 요청하지 않는다", async () => {
+    const auth = fakeAuth(SIGNED_IN);
+    openChange(auth);
+    fill("닉네임", " 가 ");
+    await submit("저장");
+    expect(screen.getByText("닉네임은 2~12자로 입력해 주세요.")).toBeInTheDocument();
+    expect(auth.changeNickname).not.toHaveBeenCalled();
+  });
+
+  test("지금 닉네임과 같으면 안내만 보이고 요청하지 않으며, 대소문자만 바꾸는 것은 요청한다", async () => {
+    const auth = fakeAuth({ status: "signedIn", nickname: "Stamp" });
+    openChange(auth);
+    fill("닉네임", "Stamp");
+    await submit("저장");
+    expect(screen.getByText("지금 닉네임과 같습니다.")).toBeInTheDocument();
+    expect(auth.changeNickname).not.toHaveBeenCalled();
+    fill("닉네임", "stamp");
+    await submit("저장");
+    expect(auth.changeNickname).toHaveBeenCalledWith("stamp");
+  });
+
+  test("다른 플레이어가 쓰는 닉네임이면 중복 안내가 보이고 화면과 입력이 남는다", async () => {
+    openChange(fakeAuth(SIGNED_IN, { change: { ok: false, reason: "taken" } }));
+    fill("닉네임", "남의이름");
+    await submit("저장");
+    expect(
+      screen.getByText("이미 쓰고 있는 닉네임입니다. 다른 이름을 골라 주세요.")
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("닉네임")).toHaveValue("남의이름");
+  });
+
+  test("금칙어가 들어 있으면 중복과 다른 문구로 거절된다", async () => {
+    openChange(fakeAuth(SIGNED_IN, { change: { ok: false, reason: "forbidden" } }));
+    fill("닉네임", "나쁜말");
+    await submit("저장");
+    expect(
+      screen.getByText("사용할 수 없는 닉네임입니다. 다른 이름을 골라 주세요.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/이미 쓰고 있는/)).toBeNull();
+  });
+
+  test("요청이 실패하면 안내가 보이고 입력한 값이 남아 다시 시도할 수 있다", async () => {
+    openChange(fakeAuth(SIGNED_IN, { change: { ok: false, reason: "unknown" } }));
+    fill("닉네임", "새이름");
+    await submit("저장");
+    expect(screen.getByRole("alert")).toHaveTextContent("잠시 후 다시 시도해 주세요.");
+    expect(screen.getByLabelText("닉네임")).toHaveValue("새이름");
+    expect(button("저장")).toBeEnabled();
+  });
+
+  test("저장하는 동안 저장 버튼이 눌리지 않는다", async () => {
+    let finish!: (r: ChangeNicknameResult) => void;
+    const auth = fakeAuth(SIGNED_IN);
+    auth.changeNickname = vi.fn(
+      () => new Promise<ChangeNicknameResult>((r) => (finish = r))
+    );
+    openChange(auth);
+    fill("닉네임", "새이름");
+    await act(async () => {
+      fireEvent.click(button("저장"));
+    });
+    expect(button("저장")).toBeDisabled();
+    await act(async () => finish({ ok: true, nickname: "새이름" }));
+  });
+
+  test("가입할 때 금칙어면 닉네임 아래에 금칙어 안내가 보인다", async () => {
+    render(
+      <GuestGame
+        random={NORMAL}
+        auth={fakeAuth(undefined, { signUp: { ok: false, reason: "nickname-forbidden" } })}
+      />
+    );
+    fireEvent.click(button("로그인"));
+    fireEvent.click(button("가입하기"));
+    fill("이메일", "new@example.com");
+    fill("비밀번호", "correct-horse");
+    fill("닉네임", "나쁜말");
+    await submit("가입하고 시작하기");
+    expect(
+      screen.getByText("사용할 수 없는 닉네임입니다. 다른 이름을 골라 주세요.")
+    ).toBeInTheDocument();
   });
 });

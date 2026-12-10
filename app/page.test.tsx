@@ -13,6 +13,7 @@ vi.mock("@/lib/auth/browser", () => ({
     },
     signIn: async () => ({ ok: false, reason: "invalid" }),
     signUp: async () => ({ ok: false, reason: "unknown" }),
+    changeNickname: async () => ({ ok: false, reason: "unknown" }),
     signOut: async () => {},
   }),
 }));

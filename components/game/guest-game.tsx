@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { LoginScreen, SignupScreen } from "@/components/auth/account-screens";
+import { LoginScreen, NicknameScreen, SignupScreen } from "@/components/auth/account-screens";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,7 @@ type Screen =
   | "result"
   | "login"
   | "signup"
+  | "nickname"
   | "leaderboard"
   | "records";
 
@@ -142,6 +143,21 @@ export function GuestGame({
           onLogout={() => service().signOut()}
           onLeaderboard={() => open("leaderboard")}
           onRecords={() => open("records")}
+          onNickname={() => setScreen("nickname")}
+        />
+      )}
+      {screen === "nickname" && authState.status === "signedIn" && (
+        <NicknameScreen
+          current={authState.nickname}
+          onBack={() => setScreen("start")}
+          onSubmit={async (nickname) => {
+            const result = await service().changeNickname(nickname);
+            if (result.ok) {
+              setAuthState({ status: "signedIn", nickname: result.nickname });
+              setScreen("start");
+            }
+            return result;
+          }}
         />
       )}
       {screen === "login" && (
@@ -223,6 +239,7 @@ function StartScreen({
   onLogout,
   onLeaderboard,
   onRecords,
+  onNickname,
 }: {
   authState: AuthState;
   onStart: () => void;
@@ -230,6 +247,7 @@ function StartScreen({
   onLogout: () => void;
   onLeaderboard: () => void;
   onRecords: () => void;
+  onNickname: () => void;
 }) {
   return (
     <div className="flex flex-1 flex-col gap-5 pt-2">
@@ -247,6 +265,9 @@ function StartScreen({
               </b>{" "}
               님
             </span>
+            <Button variant="ghost" size="sm" onClick={onNickname}>
+              닉네임 변경
+            </Button>
             <Button variant="ghost" size="sm" onClick={onLogout}>
               로그아웃
             </Button>

@@ -12,12 +12,15 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import type {
+  ChangeNicknameResult,
   SignInResult,
   SignUpInput,
   SignUpResult,
 } from "@/lib/auth/types";
 import {
   NICKNAME_MAX,
+  NICKNAME_MIN,
+  validateNickname,
   validateSignUp,
   type SignUpErrors,
 } from "@/lib/auth/validation";
@@ -84,6 +87,9 @@ function SwitchLink({
     </p>
   );
 }
+
+const NICKNAME_TAKEN = "이미 쓰고 있는 닉네임입니다. 다른 이름을 골라 주세요.";
+const NICKNAME_FORBIDDEN = "사용할 수 없는 닉네임입니다. 다른 이름을 골라 주세요.";
 
 export function LoginScreen({
   onBack,
@@ -191,9 +197,9 @@ export function SignupScreen({
     if (result.reason === "email-taken") {
       setErrors({ email: "이미 가입된 이메일입니다. 로그인해 주세요." });
     } else if (result.reason === "nickname-taken") {
-      setErrors({
-        nickname: "이미 쓰고 있는 닉네임입니다. 다른 이름을 골라 주세요.",
-      });
+      setErrors({ nickname: NICKNAME_TAKEN });
+    } else if (result.reason === "nickname-forbidden") {
+      setErrors({ nickname: NICKNAME_FORBIDDEN });
     } else {
       setErrors({});
       setUnknown(true);
@@ -258,6 +264,74 @@ export function SignupScreen({
         </Button>
       </form>
       <SwitchLink prompt="이미 계정이 있나요?" label="로그인" onClick={onLogin} />
+    </ScreenFrame>
+  );
+}
+
+export function NicknameScreen({
+  current,
+  onBack,
+  onSubmit,
+}: {
+  current: string;
+  onBack: () => void;
+  onSubmit: (nickname: string) => Promise<ChangeNicknameResult>;
+}) {
+  const [nickname, setNickname] = useState(current);
+  const [error, setError] = useState<string | null>(null);
+  const [unknown, setUnknown] = useState(false);
+  const [pending, setPending] = useState(false);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (pending) return;
+    setUnknown(false);
+    const invalid = validateNickname(nickname);
+    if (invalid) return setError(invalid);
+    if (nickname.trim() === current) return setError("지금 닉네임과 같습니다.");
+    setError(null);
+
+    setPending(true);
+    const result = await onSubmit(nickname);
+    setPending(false);
+    if (result.ok) return;
+    if (result.reason === "taken") setError(NICKNAME_TAKEN);
+    else if (result.reason === "forbidden") setError(NICKNAME_FORBIDDEN);
+    else if (result.reason === "same") setError("지금 닉네임과 같습니다.");
+    else if (result.reason === "invalid") {
+      setError(`닉네임은 ${NICKNAME_MIN}~${NICKNAME_MAX}자로 입력해 주세요.`);
+    } else setUnknown(true);
+  }
+
+  return (
+    <ScreenFrame
+      title="닉네임 변경"
+      description="바꾸면 이전 기록도 새 닉네임으로 순위표에 보입니다."
+      onBack={onBack}
+    >
+      <form className="grid gap-4" onSubmit={handleSubmit} noValidate>
+        {unknown && <AlertBox>잠시 후 다시 시도해 주세요.</AlertBox>}
+        <FieldGroup>
+          <Field data-invalid={error ? true : undefined}>
+            <FieldLabel htmlFor="change-nickname">닉네임</FieldLabel>
+            <Input
+              id="change-nickname"
+              type="text"
+              autoComplete="nickname"
+              maxLength={NICKNAME_MAX}
+              className="h-12 text-base"
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              aria-invalid={error ? true : undefined}
+            />
+            <FieldDescription>2~12자</FieldDescription>
+            {error && <FieldError>{error}</FieldError>}
+          </Field>
+        </FieldGroup>
+        <Button type="submit" className="h-12 text-base" disabled={pending}>
+          저장
+        </Button>
+      </form>
     </ScreenFrame>
   );
 }

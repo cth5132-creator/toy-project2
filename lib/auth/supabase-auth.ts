@@ -1,5 +1,6 @@
 import type {
   AuthService,
+  ChangeNicknameResult,
   AuthState,
   SignInResult,
   SignUpInput,
@@ -12,9 +13,13 @@ type Session = { user: { id: string } } | null;
 // 이 모듈이 쓰는 Supabase 클라이언트의 부분만 적는다.
 export type AuthBackend = {
   rpc(
-    name: "nickname_available",
+    name: "nickname_check",
     args: { candidate: string }
-  ): PromiseLike<{ data: boolean | null; error: AuthError }>;
+  ): PromiseLike<{ data: string | null; error: AuthError }>;
+  rpc(
+    name: "change_nickname",
+    args: { p_nickname: string }
+  ): PromiseLike<{ data: string | null; error: AuthError }>;
   auth: {
     signUp(args: {
       email: string;
@@ -68,11 +73,14 @@ export function createSupabaseAuth(client: AuthBackend): AuthService {
 
     async signUp(input: SignUpInput): Promise<SignUpResult> {
       const nickname = input.nickname.trim();
-      const check = await client.rpc("nickname_available", {
+      const check = await client.rpc("nickname_check", {
         candidate: nickname,
       });
       if (check.error) return { ok: false, reason: "unknown" };
-      if (check.data === false) return { ok: false, reason: "nickname-taken" };
+      if (check.data === "forbidden") {
+        return { ok: false, reason: "nickname-forbidden" };
+      }
+      if (check.data === "taken") return { ok: false, reason: "nickname-taken" };
 
       const { error } = await client.auth.signUp({
         email: input.email.trim(),
@@ -86,6 +94,24 @@ export function createSupabaseAuth(client: AuthBackend): AuthService {
       // 확인 직후 같은 닉네임으로 다른 가입이 먼저 끝나면 가입 트리거가 거절한다.
       if (/Database error saving new user/i.test(error.message)) {
         return { ok: false, reason: "nickname-taken" };
+      }
+      return { ok: false, reason: "unknown" };
+    },
+
+    async changeNickname(input): Promise<ChangeNicknameResult> {
+      const nickname = input.trim();
+      const { data, error } = await client.rpc("change_nickname", {
+        p_nickname: nickname,
+      });
+      if (error) return { ok: false, reason: "unknown" };
+      if (data === "ok") return { ok: true, nickname };
+      if (
+        data === "invalid" ||
+        data === "same" ||
+        data === "taken" ||
+        data === "forbidden"
+      ) {
+        return { ok: false, reason: data };
       }
       return { ok: false, reason: "unknown" };
     },
