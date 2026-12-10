@@ -153,7 +153,7 @@ describe("서류 생성", () => {
 describe("처리와 판정", () => {
   test("정상 서류에 도장을 찍으면 현재 단계 가점을 받고 판정에 점수가 보인다", () => {
     const r0 = withDoc(startRound(0, NORMAL, TODAY), okDoc);
-    const r = stamp(r0, "approve", 1000);
+    const r = stamp(r0, "approve", 3999); // 제한 시간 직전: 속도 보너스 0
     expect(r.score).toBe(10);
     expect(r.correct).toBe(1);
     expect(r.handled).toBe(1);
@@ -163,7 +163,8 @@ describe("처리와 판정", () => {
   });
 
   test("함정 서류를 반려하면 결격 사유가 보이고 높은 단계일수록 가점이 크다", () => {
-    const r = stamp(roundAtStage(3, trapDoc), "reject", 45_100);
+    const doc = { ...trapDoc, limitMs: 2100 };
+    const r = stamp(roundAtStage(3, doc), "reject", 47_099); // 제한 시간 직전
     expect(r.score).toBe(40);
     expect(r.feedback?.text).toContain("+40");
     expect(r.feedback?.text).toContain("금액 한도 초과");
@@ -171,7 +172,10 @@ describe("처리와 판정", () => {
 
   test("가점은 단계별로 10, 20, 30, 40점이다", () => {
     const gains = [0, 15_000, 30_000, 45_000].map((t) => {
-      return stamp(roundAtStage(t / 15_000, okDoc), "approve", t + 10).score;
+      const stage = t / 15_000;
+      const doc = { ...okDoc, limitMs: [4000, 3200, 2600, 2100][stage] };
+      return stamp(roundAtStage(stage, doc), "approve", t + doc.limitMs - 1)
+        .score;
     });
     expect(gains).toEqual([10, 20, 30, 40]);
   });
@@ -220,6 +224,53 @@ describe("처리와 판정", () => {
     expect(next.stamped).toBeNull();
     expect(next.doc).not.toBe(first.doc);
     expect(next.docShownAt).toBe(1200);
+  });
+});
+
+describe("속도 보너스", () => {
+  test("올바른 처리를 즉시 하면 단계 가점의 50%가 보너스로 붙고 판정에 함께 보인다", () => {
+    const r = stamp(roundAtStage(0, okDoc), "approve", 0);
+    expect(r.score).toBe(15);
+    expect(r.feedback?.text).toContain("+15점 (속도 +5)");
+  });
+
+  test("보너스는 남은 제한 시간 비율에 비례해 정수로 반올림된다", () => {
+    // 4000ms 중 1000ms 사용: 남은 75% × 가점 10 × 50% = 3.75 → 4
+    const r = stamp(roundAtStage(0, okDoc), "approve", 1000);
+    expect(r.score).toBe(14);
+    expect(r.feedback?.text).toContain("+14점 (속도 +4)");
+  });
+
+  test("높은 단계일수록 최대 보너스가 크다", () => {
+    const doc = { ...trapDoc, limitMs: 2100 };
+    const r = stamp(roundAtStage(3, doc), "reject", 45_000);
+    expect(r.score).toBe(60);
+    expect(r.feedback?.text).toContain("(속도 +20)");
+    expect(r.feedback?.text).toContain("금액 한도 초과");
+  });
+
+  test("보너스가 0이면 속도 표시 없이 가점만 보인다", () => {
+    const r = stamp(roundAtStage(0, okDoc), "approve", 3999);
+    expect(r.feedback?.text).toContain("+10점");
+    expect(r.feedback?.text).not.toContain("속도");
+  });
+
+  test("같은 단계에서는 더 빨리 처리할수록 점수가 같거나 높다", () => {
+    const scores = [0, 500, 1000, 2000, 3000, 3999].map(
+      (t) => stamp(roundAtStage(0, okDoc), "approve", t).score
+    );
+    for (let i = 1; i < scores.length; i++) {
+      expect(scores[i]).toBeLessThanOrEqual(scores[i - 1]);
+    }
+    expect(scores[0]).toBeGreaterThan(scores[scores.length - 1]);
+  });
+
+  test("잘못 처리하면 빨리 눌러도 보너스 없이 감점은 일정하다", () => {
+    const fast = stamp({ ...roundAtStage(0, okDoc), score: 50 }, "reject", 0);
+    const slow = stamp({ ...roundAtStage(0, okDoc), score: 50 }, "reject", 3999);
+    expect(fast.score).toBe(30);
+    expect(slow.score).toBe(30);
+    expect(fast.feedback?.text).not.toContain("속도");
   });
 });
 

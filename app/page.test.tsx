@@ -79,11 +79,11 @@ describe("한 판 진행", () => {
     render(<GuestGame random={NORMAL} />);
     start();
     press("도장");
-    expect(screen.getByRole("status")).toHaveTextContent("+10");
+    expect(screen.getByRole("status")).toHaveTextContent("+15점 (속도 +5)");
     expect(screen.getByRole("img", { name: "도장 찍힘" })).toBeInTheDocument();
-    expect(within(stat("점수")).getByText("10")).toBeInTheDocument();
+    expect(within(stat("점수")).getByText("15")).toBeInTheDocument();
     press("반려"); // 판정 중 입력은 무시된다.
-    expect(within(stat("점수")).getByText("10")).toBeInTheDocument();
+    expect(within(stat("점수")).getByText("15")).toBeInTheDocument();
     expect(stat("시말서")).toHaveTextContent("○○○");
     wait(800);
     expect(screen.queryByRole("img", { name: "도장 찍힘" })).toBeNull();

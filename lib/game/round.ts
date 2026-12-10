@@ -53,6 +53,7 @@ const STAGE_MS = 15_000;
 const FEEDBACK_MS = 700;
 const PENALTY = 20;
 const AMOUNT_LIMIT = 1_000_000;
+const MAX_SPEED_BONUS_RATIO = 0.5;
 
 const STAGES = [
   { limitMs: 4000, trapRatio: 0.3, gain: 10 },
@@ -217,16 +218,23 @@ export function stamp(round: Round, action: Action, now: number): Round {
 
   if (right) {
     const gain = STAGES[round.stage].gain;
+    const remaining = Math.max(
+      0,
+      Math.min(1, 1 - (now - round.docShownAt) / doc.limitMs)
+    );
+    const bonus = Math.round(gain * MAX_SPEED_BONUS_RATIO * remaining);
+    const total = gain + bonus;
+    const points = bonus > 0 ? `+${total}점 (속도 +${bonus})` : `+${total}점`;
     return {
       ...base,
-      score: round.score + gain,
+      score: round.score + total,
       correct: round.correct + 1,
       feedback: {
         kind: "good",
         text:
           action === "approve"
-            ? `+${gain}점 · 정상 서류에 도장`
-            : `+${gain}점 · 함정 서류 반려: ${REASONS[doc.violation!]}`,
+            ? `${points} · 정상 서류에 도장`
+            : `${points} · 함정 서류 반려: ${REASONS[doc.violation!]}`,
       },
     };
   }
