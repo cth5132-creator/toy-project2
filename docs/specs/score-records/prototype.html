@@ -1,0 +1,609 @@
+<!--
+  prototype shell: the review chrome every prototype starts from.
+
+  Keep this comment in the prototype you grow from here: it is the contract,
+  and later turns work from that file rather than from this one.
+
+  Contract (extend product screens; keep the review shell):
+  - Product:  .sh-stage contains only end-user product UI. Keep review notes,
+               rationale, instructions, and approval controls in conversation.
+  - Screens:  <section data-screen="slug" data-title="Label"> inside .sh-stage.
+               The selector, arrow keys, and #hash routing build themselves.
+               Use one option per product destination or distinct surface,
+               named by its product role. Keep baselines, variants, comparison
+               labels, steps, indexes, and progress out of names and states.
+               Links may use href="#slug".
+  - States:   "Default" is automatic. A screen declares only representative
+               presets in data-states="Empty,Error". Use natural, screen-specific
+               names. Reserve presets for important multi-step results, forced
+               data or errors, or materially different structure; keep one-click
+               and transient states as interactions. Use data-when="Empty" on
+               preset-only elements. Call prototypeShell.setState("Name") on
+               entry and setState("Default") on exit, including when repeated
+               actions cross a preset condition.
+  - Viewport: "vp (m)" cycles full / 390 / 768. The 390 preset is a
+               fixed-height, internally scrolling phone frame. Start a
+               mobile-first prototype by adding class="sh-vp-390" to <body>
+               (or a bootstrap classList.add before the chrome script runs).
+  - Pinning:  keep in-frame bars (tab bars, CTAs) inside the phone with
+               position: sticky; position: fixed pins to the browser window.
+  - Tokens:   replace the project-tokens block with project tokens copied
+               verbatim. Map differing names to --background, --foreground, and
+               --font afterwards; replace network fonts with a system stack and
+               note that substitution. Without a design system, keep this
+               palette as the finished style. When the project ships dark
+               tokens, copy them under .sh-theme-dark, which the shell sets
+               on both the root element and body, so :root.sh-theme-dark and
+               body.sh-theme-dark work too. A .dark class or a
+               prefers-color-scheme media query copied verbatim would follow
+               the reviewer's system instead of the toggle.
+  - Theme:    the light / dark switch (t) changes the product surface only.
+               It appears only when a .sh-theme-dark rule declares dark tokens,
+               so a prototype without them carries no theme control. Prototypes
+               always load light; the review bar keeps its own dark styling in
+               both themes so it still reads as chrome.
+  - Placeholders: .wf-pic stands in for pictures the prototype has no real
+               files for. Use real text everywhere text belongs.
+
+  - Chrome:   Keep exactly the screen selector, selected-screen state selector,
+               viewport cycle, and theme toggle.
+
+  Self-contained by design: no build, no framework, no network.
+-->
+<meta charset="utf-8">
+<title>결재 도장 찍기 · 점수 기록 prototype</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* ── project tokens: copied verbatim from app/globals.css ── */
+  :root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --radius: 0.625rem;
+    /* Inter (next/font, network) substituted with a system stack */
+    --font: "Inter", system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  .sh-theme-dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+  }
+
+  /* ── product styles ── */
+  .btn { font: inherit; font-weight: 600; border-radius: var(--radius); border: 1px solid transparent; cursor: pointer; height: 40px; padding: 0 14px }
+  .btn-lg { height: 64px; font-size: 20px }
+  .btn-md { height: 48px; font-size: 16px }
+  .btn-default { background: var(--primary); color: var(--primary-foreground) }
+  .btn-outline { background: var(--background); color: var(--foreground); border-color: var(--border) }
+  .btn-ghost { background: transparent; color: var(--muted-foreground) }
+  .btn:active { transform: translateY(1px) }
+  .p-full { width: 100% }
+  .p-start, .p-result, .a-screen { display: flex; flex-direction: column; gap: 20px; min-height: 100%; padding-top: 24px }
+  .p-hero { text-align: center; display: grid; gap: 10px; justify-items: center }
+  .p-seal { width: 92px; height: 92px; border: 4px solid var(--destructive); color: var(--destructive); border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 800; transform: rotate(-12deg) }
+  .p-hero h1 { margin: 6px 0 0; font-size: 28px; letter-spacing: -0.5px }
+  .p-hero p { margin: 0; color: var(--muted-foreground); font-size: 15px; line-height: 1.5; text-wrap: balance; word-break: keep-all }
+  .p-howto { margin: 0; padding: 14px 16px 14px 32px; border: 1px solid var(--border); border-radius: var(--radius); display: grid; gap: 6px; font-size: 14px; line-height: 1.5 }
+  .p-cta, .p-next { margin-top: auto; position: sticky; bottom: 0; background: var(--background); padding-top: 8px; display: grid; gap: 8px }
+  .p-why { margin: 0; text-align: center; font-size: 14px; color: var(--muted-foreground) }
+  .p-why.bad { color: var(--destructive); font-weight: 600 }
+  .p-score { text-align: center; display: flex; align-items: baseline; justify-content: center; gap: 4px; flex-wrap: wrap }
+  .p-score small { flex-basis: 100%; font-size: 13px; color: var(--muted-foreground) }
+  .p-score strong { font-size: 56px; line-height: 1; font-variant-numeric: tabular-nums }
+  .p-summary { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden }
+  .p-summary div { background: var(--card); padding: 10px 12px }
+  .p-summary dt { font-size: 12px; color: var(--muted-foreground) }
+  .p-summary dd { margin: 2px 0 0; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums }
+  .p-note { margin: 0; text-align: center; font-size: 12px; color: var(--muted-foreground) }
+  .p-note button, .a-link { font: inherit; background: none; border: 0; padding: 0; color: var(--foreground); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer }
+
+  /* account bar (start screen, signed in / out) */
+  .a-top { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-height: 36px; font-size: 14px }
+  .a-top .who { color: var(--muted-foreground) }
+  .a-top .who b { color: var(--foreground) }
+  .btn-sm { height: 32px; font-size: 13px; padding: 0 12px }
+
+  /* forms */
+  .a-head { display: grid; gap: 6px }
+  .a-head h1 { margin: 0; font-size: 24px; letter-spacing: -0.3px }
+  .a-head p { margin: 0; font-size: 14px; color: var(--muted-foreground); line-height: 1.5; word-break: keep-all }
+  .a-form { display: grid; gap: 16px }
+  .f-field { display: grid; gap: 6px }
+  .f-field label { font-size: 14px; font-weight: 500 }
+  .f-input { font: inherit; font-size: 16px; height: 48px; width: 100%; padding: 0 12px; border-radius: var(--radius); border: 1px solid var(--input); background: var(--background); color: var(--foreground) }
+  .f-input:focus { outline: 3px solid color-mix(in oklab, var(--ring) 50%, transparent); border-color: var(--ring) }
+  .f-input.err { border-color: var(--destructive) }
+  .f-hint { margin: 0; font-size: 12px; color: var(--muted-foreground) }
+  .f-error { margin: 0; font-size: 13px; color: var(--destructive); font-weight: 500 }
+  .f-alert { border: 1px solid color-mix(in oklab, var(--destructive) 40%, transparent); background: color-mix(in oklab, var(--destructive) 8%, transparent); color: var(--destructive); border-radius: var(--radius); padding: 10px 12px; font-size: 14px }
+  .a-switch { text-align: center; font-size: 14px; color: var(--muted-foreground) }
+  .a-back { justify-self: start }
+  .sh-stage { position: relative }
+  [data-screen] { min-height: 100% }
+
+
+  /* 저장 상태 / 순위표 / 내 기록 */
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+  .p-save { margin: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 28px; font-size: 14px; color: var(--muted-foreground) }
+  .p-save b { color: var(--foreground) }
+  .badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--primary); color: var(--primary-foreground) }
+  .badge.soft { background: var(--secondary); color: var(--secondary-foreground); font-weight: 600 }
+  .spin { width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--foreground); border-radius: 50%; animation: sp .8s linear infinite }
+  @keyframes sp { to { transform: rotate(360deg) } }
+  .p-save.bad { color: var(--destructive) }
+  .lb-head { display: grid; gap: 4px }
+  .lb-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--card) }
+  .lb-row { display: grid; grid-template-columns: 34px 1fr auto 52px; align-items: center; gap: 8px; padding: 11px 12px; border-top: 1px solid var(--border); font-size: 15px }
+  .lb-row:first-child { border-top: 0 }
+  .lb-row .rk { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted-foreground) }
+  .lb-row.top .rk { color: var(--foreground) }
+  .lb-row .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .lb-row .ac { font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums }
+  .lb-row .sc { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums }
+  .lb-row.me { background: var(--accent); box-shadow: inset 3px 0 0 var(--primary) }
+  .lb-row.me .nm { font-weight: 700 }
+  .lb-gap { padding: 4px 12px; text-align: center; font-size: 12px; color: var(--muted-foreground); background: var(--muted); border-top: 1px solid var(--border) }
+  .sk { height: 44px; border-top: 1px solid var(--border); background: linear-gradient(90deg, var(--muted), var(--card), var(--muted)); background-size: 200% 100%; animation: sh 1.2s linear infinite }
+  .sk:first-child { border-top: 0 }
+  @keyframes sh { to { background-position: -200% 0 } }
+  .empty { border: 1px dashed var(--border); border-radius: var(--radius); padding: 28px 16px; display: grid; gap: 6px; justify-items: center; text-align: center }
+  .empty strong { font-size: 16px }
+  .empty p { margin: 0; font-size: 14px; color: var(--muted-foreground); line-height: 1.5; word-break: keep-all }
+  .best { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 14px 16px; display: grid; gap: 10px }
+  .best .big { display: flex; align-items: baseline; gap: 6px }
+  .best .big strong { font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums }
+  .best .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted-foreground) }
+  .best .meta b { color: var(--foreground); font-variant-numeric: tabular-nums }
+  .rec-title { margin: 4px 0 -6px; font-size: 14px; font-weight: 600 }
+  .rec-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 11px 12px; border-top: 1px solid var(--border); font-size: 14px }
+  .rec-row:first-child { border-top: 0 }
+  .rec-row .when { font-size: 12px; color: var(--muted-foreground) }
+  .rec-row .sc { text-align: right; font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums }
+  .rec-row .why { grid-column: 1 / -1; font-size: 12px; color: var(--muted-foreground) }
+  .rec-row.best-row { background: var(--accent); box-shadow: inset 3px 0 0 var(--primary) }
+  /* ── review chrome (sh-*): keep; extend product styles elsewhere ── */
+  * { box-sizing: border-box }
+  body {
+    margin: 0; padding: 0 0 40px;
+    background: var(--background, #f6f6f6); color: var(--foreground, #3a3a3a);
+    font-family: var(--font, system-ui, sans-serif);
+  }
+  .sh-bar {
+    position: sticky; top: 0; z-index: 999;
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    padding: 8px 12px; background: #191a1c; color: #d7d7d7;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .sh-bar b, .sh-control-label { color: #8a8f98; font-weight: 500 }
+  .sh-control { display: inline-flex; gap: 5px; align-items: center }
+  .sh-bar button {
+    border: 1px solid #3a3d42; background: none; color: inherit;
+    font: inherit; padding: 2px 9px; border-radius: 99px; cursor: pointer;
+  }
+  .sh-bar select {
+    width: 170px; border: 1px solid #3a3d42; background: #232428; color: inherit;
+    font: inherit; padding: 3px 28px 3px 9px; border-radius: 7px; cursor: pointer;
+    color-scheme: dark;
+  }
+  #sh-screen { width: 190px }
+  .sh-bar button.on { background: #d7d7d7; color: #191a1c; border-color: #d7d7d7 }
+  .sh-theme { display: inline-flex; border: 1px solid #3a3d42; border-radius: 99px; overflow: hidden }
+  .sh-theme button { border: 0; border-radius: 0; padding: 2px 10px }
+  .sh-spacer { flex: 1 }
+  .sh-stage { max-width: 960px; margin: 0 auto; padding: 12px 16px 0 }
+  [hidden] { display: none !important }
+
+  /* viewport presets */
+  .sh-vp-390 .sh-stage {
+    max-width: 390px; background: var(--background, #f6f6f6);
+    border: 10px solid #191a1c; border-radius: 28px;
+    padding: 16px 12px; height: min(844px, calc(100dvh - 52px));
+    overflow-y: auto; margin-top: 12px;
+  }
+  .sh-vp-768 .sh-stage {
+    max-width: 768px; border: 1px solid #c4c4c4; border-radius: 12px;
+    padding: 16px; margin-top: 12px;
+  }
+
+  /* placeholders */
+  .wf-pic  { border-radius: 4px; background:
+             repeating-linear-gradient(45deg, #e9e9e9, #e9e9e9 6px, #f2f2f2 6px, #f2f2f2 12px) }
+  .sh-theme-dark .wf-pic { background: repeating-linear-gradient(45deg,
+             color-mix(in srgb, var(--foreground) 16%, transparent) 0 6px,
+             color-mix(in srgb, var(--foreground) 8%, transparent) 6px 12px) }
+</style>
+
+<header class="sh-bar">
+  <b>proto</b>
+  <label class="sh-control"><span class="sh-control-label">screen</span><select id="sh-screen"></select></label>
+  <span class="sh-spacer"></span>
+  <label class="sh-control"><span class="sh-control-label">state</span><select id="sh-state"></select></label>
+  <button id="sh-vp">vp: full (m)</button>
+  <div class="sh-theme" id="sh-theme" role="group" aria-label="theme (t)" hidden>
+    <button data-theme="light">light</button><button data-theme="dark">dark</button>
+  </div>
+</header>
+
+
+<main class="sh-stage">
+  <section data-screen="start" data-title="시작" data-states="로그인 상태">
+    <div class="p-start" data-component="new:StartScreen">
+      <div class="a-top" data-component="new:AccountBar">
+        <button class="btn btn-outline btn-sm" data-component="Button" data-go="login" data-when="Default">로그인</button>
+        <span class="who" data-when="로그인 상태"><b>도장왕</b> 님</span>
+        <button class="btn btn-ghost btn-sm" data-component="Button" data-logout data-when="로그인 상태">로그아웃</button>
+      </div>
+      <div class="p-hero">
+        <div class="p-seal" aria-hidden="true">決裁</div>
+        <h1>결재 도장 찍기</h1>
+        <p>쏟아지는 서류 더미 속에서 찍어도 되는 것만 골라 찍으세요. 잘못 찍으면 시말서입니다.</p>
+      </div>
+      <ul class="p-howto">
+        <li><strong>30초</strong> 동안 서류가 한 장씩 나옵니다.</li>
+        <li>위쪽 <strong>결재 규정</strong>에 맞으면 도장, 어긋나면 반려하세요.</li>
+        <li>잘못 처리하면 시말서. <strong>3장</strong>이면 바로 끝납니다.</li>
+      </ul>
+      <div class="p-cta">
+        <button class="btn btn-lg btn-default p-full" data-component="Button" data-play>게임 시작</button>
+        <div class="btn-row" data-when="로그인 상태">
+          <button class="btn btn-md btn-outline" data-component="Button" data-go="leaderboard">순위표</button>
+          <button class="btn btn-md btn-outline" data-component="Button" data-go="records">내 기록</button>
+        </div>
+        <button class="btn btn-md btn-outline p-full" data-component="Button" data-go="leaderboard" data-when="Default">순위표</button>
+      </div>
+    </div>
+  </section>
+
+  <section data-screen="result" data-title="결과" data-states="저장됨,최고 기록 갱신,저장 중,저장 실패">
+    <div class="p-result" data-component="new:ResultScreen">
+      <p class="p-why">30초 종료</p>
+      <div class="p-score"><small>최종 점수</small><strong>335</strong><span>점</span></div>
+      <p class="p-save" data-component="new:SaveStatus" data-when="저장됨"><b>✓ 기록에 저장했어요</b></p>
+      <p class="p-save" data-component="new:SaveStatus" data-when="최고 기록 갱신"><span class="badge">최고 기록 갱신</span><b>이전 최고 312점</b></p>
+      <p class="p-save" data-component="new:SaveStatus" data-when="저장 중"><span class="spin" aria-hidden="true"></span>기록을 저장하는 중…</p>
+      <div class="f-alert" role="alert" data-component="Alert" data-when="저장 실패" style="display:grid;gap:8px;justify-items:start">
+        <span>기록을 저장하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.</span>
+        <button class="btn btn-outline btn-sm" data-component="Button" data-retry-save>다시 시도</button>
+      </div>
+      <dl class="p-summary" data-component="Card">
+        <div><dt>정확도</dt><dd>86%</dd></div>
+        <div><dt>올바른 처리</dt><dd>12 / 14장</dd></div>
+        <div><dt>시말서</dt><dd>●●○</dd></div>
+        <div><dt>놓친 서류</dt><dd>1장</dd></div>
+      </dl>
+      <p class="p-note" data-when="Default">로그인하지 않은 플레이는 기록되지 않습니다. <button data-go="login">로그인</button></p>
+      <div class="p-next">
+        <button class="btn btn-lg btn-default p-full" data-component="Button" data-play>한 판 더</button>
+        <button class="btn btn-lg btn-outline p-full" data-component="Button" data-go="leaderboard">순위표</button>
+        <button class="btn btn-ghost p-full" data-component="Button" data-go="start">그만하기</button>
+      </div>
+    </div>
+  </section>
+
+  <section data-screen="leaderboard" data-title="순위표" data-states="내 순위 포함,내 순위 20위 밖,빈 상태,불러오는 중,불러오기 오류">
+    <div class="a-screen" data-component="new:LeaderboardScreen">
+      <button class="btn btn-ghost btn-sm a-back" data-component="Button" data-back>← 돌아가기</button>
+      <div class="lb-head a-head"><h1>순위표</h1><p>플레이어별 최고 점수 상위 20명입니다. 점수가 같으면 정확도가 높은 쪽, 그다음은 먼저 달성한 쪽이 앞섭니다.</p></div>
+      <ol class="lb-list" id="lb-list" data-component="new:RankList" data-when="Default,내 순위 포함,내 순위 20위 밖"></ol>
+      <div class="lb-list" data-component="Skeleton" data-when="불러오는 중"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
+      <div class="empty" data-component="Empty" data-when="빈 상태">
+        <strong>아직 기록된 판이 없습니다</strong>
+        <p>로그인하고 한 판을 끝내면 첫 기록이 여기에 올라갑니다.</p>
+        <button class="btn btn-md btn-default" data-component="Button" data-play>게임 시작</button>
+      </div>
+      <div class="f-alert" role="alert" data-component="Alert" data-when="불러오기 오류" style="display:grid;gap:8px;justify-items:start">
+        <span>순위표를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</span>
+        <button class="btn btn-outline btn-sm" data-component="Button" data-reload-lb>다시 시도</button>
+      </div>
+      <p class="p-note" data-when="Default">로그인하면 내 점수가 이 순위표에 올라갑니다. <button data-go="login">로그인</button></p>
+    </div>
+  </section>
+
+  <section data-screen="records" data-title="내 기록" data-states="기록 없음,불러오는 중,불러오기 오류">
+    <div class="a-screen" data-component="new:RecordsScreen">
+      <button class="btn btn-ghost btn-sm a-back" data-component="Button" data-back>← 돌아가기</button>
+      <div class="a-head"><h1>내 기록</h1><p>도장왕 님의 최고 기록과 최근 플레이입니다.</p></div>
+      <div class="best" data-component="Card" data-when="Default">
+        <div class="big"><strong>312</strong><span>점 · 내 최고 기록</span></div>
+        <div class="meta"><span>정확도 <b>93%</b></span><span>전체 <b>8위</b></span><span>12월 9일 달성</span></div>
+        <button class="btn btn-md btn-outline" data-component="Button" data-go="leaderboard">순위표 보기</button>
+      </div>
+      <p class="rec-title" data-when="Default">최근 플레이 <span style="color:var(--muted-foreground);font-weight:400">· 최근 20판</span></p>
+      <ol class="lb-list" id="rec-list" data-component="new:PlayList" data-when="Default"></ol>
+      <div class="lb-list" data-component="Skeleton" data-when="불러오는 중"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
+      <div class="empty" data-component="Empty" data-when="기록 없음">
+        <strong>아직 저장된 판이 없습니다</strong>
+        <p>로그인한 상태로 한 판을 끝내면 점수가 여기에 쌓입니다.</p>
+        <button class="btn btn-md btn-default" data-component="Button" data-play>게임 시작</button>
+      </div>
+      <div class="f-alert" role="alert" data-component="Alert" data-when="불러오기 오류" style="display:grid;gap:8px;justify-items:start">
+        <span>기록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</span>
+        <button class="btn btn-outline btn-sm" data-component="Button" data-reload-rec>다시 시도</button>
+      </div>
+    </div>
+  </section>
+
+  <section data-screen="login" data-title="로그인" data-states="잘못된 정보">
+    <div class="a-screen" data-component="new:LoginScreen">
+      <button class="btn btn-ghost btn-sm a-back" data-component="Button" data-go="start">← 돌아가기</button>
+      <div class="a-head"><h1>로그인</h1><p>로그인하지 않아도 게임은 할 수 있어요.</p></div>
+      <form class="a-form" id="login-form" novalidate>
+        <div class="f-alert" role="alert" data-when="잘못된 정보">이메일 또는 비밀번호가 맞지 않습니다.</div>
+        <div class="f-field" data-component="Field">
+          <label for="l-email">이메일</label>
+          <input class="f-input" id="l-email" type="email" inputmode="email" autocomplete="email" value="park.minsu@example.com" data-component="Input">
+        </div>
+        <div class="f-field" data-component="Field">
+          <label for="l-pw">비밀번호</label>
+          <input class="f-input" id="l-pw" type="password" autocomplete="current-password" value="correct-horse" data-component="Input">
+        </div>
+        <button class="btn btn-md btn-default p-full" data-component="Button" type="submit">로그인</button>
+      </form>
+      <p class="a-switch">계정이 없나요? <button class="a-link" data-go="signup">가입하기</button></p>
+    </div>
+  </section>
+
+  <section data-screen="signup" data-title="가입" data-states="닉네임 중복,이메일 이미 가입,형식 오류">
+    <div class="a-screen" data-component="new:SignupScreen">
+      <button class="btn btn-ghost btn-sm a-back" data-component="Button" data-go="start">← 돌아가기</button>
+      <div class="a-head"><h1>가입하기</h1><p>닉네임은 나중에 순위표에 보입니다. 다른 사람과 겹치면 쓸 수 없어요.</p></div>
+      <form class="a-form" id="signup-form" novalidate>
+        <div class="f-field" data-component="Field">
+          <label for="s-email">이메일</label>
+          <input class="f-input" id="s-email" type="email" inputmode="email" autocomplete="email" value="park.minsu@example.com" data-component="Input" data-err-in="이메일 이미 가입,형식 오류">
+          <p class="f-error" data-when="이메일 이미 가입">이미 가입된 이메일입니다. 로그인해 주세요.</p>
+          <p class="f-error" data-when="형식 오류">이메일 형식이 올바르지 않습니다.</p>
+        </div>
+        <div class="f-field" data-component="Field">
+          <label for="s-pw">비밀번호</label>
+          <input class="f-input" id="s-pw" type="password" autocomplete="new-password" value="correct-horse" data-component="Input" data-err-in="형식 오류">
+          <p class="f-hint">8자 이상</p>
+          <p class="f-error" data-when="형식 오류">비밀번호는 8자 이상이어야 합니다.</p>
+        </div>
+        <div class="f-field" data-component="Field">
+          <label for="s-nick">닉네임</label>
+          <input class="f-input" id="s-nick" type="text" autocomplete="nickname" value="도장왕" maxlength="12" data-component="Input" data-err-in="닉네임 중복">
+          <p class="f-hint">2~12자</p>
+          <p class="f-error" data-when="닉네임 중복">이미 쓰고 있는 닉네임입니다. 다른 이름을 골라 주세요.</p>
+        </div>
+        <button class="btn btn-md btn-default p-full" data-component="Button" type="submit">가입하고 시작하기</button>
+      </form>
+      <p class="a-switch">이미 계정이 있나요? <button class="a-link" data-go="login">로그인</button></p>
+    </div>
+  </section>
+
+</main>
+<script>document.body.classList.add("sh-vp-390")</script>
+<script>
+  const stage = document.querySelector('.sh-stage');
+  const screens = [...stage.querySelectorAll('[data-screen]')];
+  const screenSelect = document.getElementById('sh-screen');
+  const stateSelect = document.getElementById('sh-state');
+  const vpBtn = document.getElementById('sh-vp');
+  const themeCtl = document.getElementById('sh-theme');
+  const themeBtns = [...themeCtl.querySelectorAll('button')];
+  let current = null;
+  let currentStates = [];
+
+  screens.forEach(s => {
+    const option = document.createElement('option');
+    option.textContent = s.dataset.title || s.dataset.screen;
+    option.value = s.dataset.screen;
+    screenSelect.append(option);
+  });
+  screenSelect.onchange = () => show(screenSelect.value);
+
+  function show(slug) {
+    current = screens.find(s => s.dataset.screen === slug) || screens[0];
+    screens.forEach(s => s.hidden = s !== current);
+    screenSelect.value = current.dataset.screen;
+    history.replaceState(null, '', '#' + current.dataset.screen);
+    buildStates();
+  }
+
+  function buildStates() {
+    const declared = (current.dataset.states || '').split(',').map(x => x.trim()).filter(Boolean);
+    currentStates = ['Default', ...declared.filter(name => name !== 'Default')];
+    stateSelect.innerHTML = '';
+    currentStates.forEach(name => {
+      const option = document.createElement('option');
+      option.textContent = name;
+      option.value = name;
+      stateSelect.append(option);
+    });
+    applyState('Default');
+  }
+
+  function applyState(name) {
+    const active = currentStates.includes(name) ? name : 'Default';
+    current.querySelectorAll('[data-when]').forEach(el => {
+      el.hidden = !el.dataset.when.split(',').map(x => x.trim()).includes(active);
+    });
+    stateSelect.value = active;
+  }
+  stateSelect.onchange = () => applyState(stateSelect.value);
+
+  window.prototypeShell = {
+    showScreen: show,
+    setState: applyState,
+    getScreen: () => current?.dataset.screen,
+    getState: () => stateSelect.value
+  };
+
+  const VPS = ['full', '390', '768'];
+  let vp = VPS.find(v => document.body.classList.contains('sh-vp-' + v)) || 'full';
+  function applyVp() {
+    VPS.forEach(v => document.body.classList.toggle('sh-vp-' + v, v === vp && v !== 'full'));
+    vpBtn.textContent = 'vp: ' + vp + ' (m)';
+    vpBtn.classList.toggle('on', vp !== 'full');
+  }
+  vpBtn.onclick = () => { vp = VPS[(VPS.indexOf(vp) + 1) % VPS.length]; applyVp(); };
+  applyVp();
+
+  const hasDark = [...document.styleSheets].some(sheet => {
+    try {
+      return [...sheet.cssRules].some(rule => (rule.selectorText || '')
+        .split(',').some(part => /\.sh-theme-dark$/.test(part.trim())));
+    } catch { return false }
+  });
+  let dark = false;
+  function applyTheme() {
+    document.documentElement.classList.toggle('sh-theme-dark', dark);
+    document.body.classList.toggle('sh-theme-dark', dark);
+    themeBtns.forEach(b => b.classList.toggle('on', (b.dataset.theme === 'dark') === dark));
+  }
+  themeCtl.hidden = !hasDark;
+  themeBtns.forEach(b => b.onclick = () => { dark = b.dataset.theme === 'dark'; applyTheme(); });
+  applyTheme();
+
+  addEventListener('keydown', e => {
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    const i = screens.indexOf(current);
+    if (e.key === 'ArrowRight') show(screens[(i + 1) % screens.length].dataset.screen);
+    if (e.key === 'ArrowLeft') show(screens[(i - 1 + screens.length) % screens.length].dataset.screen);
+    if (e.key === 'm') vpBtn.click();
+    if (e.key === 't' && !themeCtl.hidden) { dark = !dark; applyTheme(); }
+  });
+
+  addEventListener('hashchange', () => show(location.hash.slice(1)));
+  show(location.hash.slice(1));
+</script>
+<script>
+/* ── product: 점수 기록 흐름 (dummy, no network). 상태 이름은 화면 선택기와 같다. ── */
+const TAKEN_NICKS = ['도장왕', '결재왕'];
+const TAKEN_EMAILS = ['taken@example.com'];
+let signedIn = false;
+let from = 'start', fromState = 'Default';
+
+const TOP = [
+  ['결재의신', 428, 96], ['반려요정', 401, 94], ['오늘도야근하는김과장', 389, 91], ['도장장인', 376, 95], ['시말서수집가', 354, 88],
+  ['월요병', 341, 90], ['정시퇴근', 330, 92], ['정리왕', 312, 93], ['김대리', 301, 87], ['박서류', 296, 89],
+  ['결재라인', 288, 85], ['반려킹', 279, 90], ['이사원', 270, 86], ['점심시간', 262, 84], ['최팀장', 255, 88],
+  ['야근요정', 247, 83], ['서명누락', 238, 85], ['한도초과', 231, 82], ['신입사원', 224, 80], ['휴가가고싶다', 218, 81]
+];
+const ME_FAR = [47, '도장왕', 138, 78];
+const RECS = [
+  ['12월 10일 오후 2:41', 235, 86, '30초 종료'], ['12월 10일 오후 2:38', 118, 71, '시말서 3장'], ['12월 9일 오후 11:02', 312, 93, '30초 종료'],
+  ['12월 9일 오후 10:57', 264, 88, '30초 종료'], ['12월 9일 오후 10:51', 96, 64, '시말서 3장'], ['12월 8일 오후 6:15', 188, 80, '30초 종료'],
+  ['12월 8일 오후 6:10', 142, 75, '30초 종료'], ['12월 8일 오후 6:04', 71, 58, '시말서 3장']
+];
+const BEST_INDEX = 2;
+
+const shell = window.prototypeShell;
+function esc(s) { return s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+
+function renderLb() {
+  const state = shell.getState();
+  const list = document.getElementById('lb-list');
+  const meIn = state === '내 순위 포함', meOut = state === '내 순위 20위 밖';
+  const row = (rk, nm, ac, sc, me) =>
+    `<li class="lb-row${rk <= 3 ? ' top' : ''}${me ? ' me' : ''}" data-component="new:RankRow"><span class="rk">${rk}</span><span class="nm">${esc(nm)}${me ? ' (나)' : ''}</span><span class="ac">정확도 ${ac}%</span><span class="sc">${sc}</span></li>`;
+  let html = TOP.map((t, i) => row(i + 1, (meIn && i === 7) ? '도장왕' : t[0], t[2], t[1], meIn && i === 7)).join('');
+  if (meOut) html += `<li class="lb-gap">···</li>` + row(ME_FAR[0], ME_FAR[1], ME_FAR[3], ME_FAR[2], true);
+  list.innerHTML = html;
+}
+function renderRec() {
+  document.getElementById('rec-list').innerHTML = RECS.map((r, i) =>
+    `<li class="rec-row${i === BEST_INDEX ? ' best-row' : ''}" data-component="new:PlayRow"><span class="when">${r[0]}</span><span class="sc">${r[1]}점</span><span class="why">정확도 ${r[2]}% · ${r[3]}${i === BEST_INDEX ? ' · <span class="badge soft">최고 기록</span>' : ''}</span></li>`).join('');
+}
+function render() {
+  const s = shell.getScreen();
+  if (s === 'leaderboard') renderLb();
+  if (s === 'records') renderRec();
+  markErrors();
+}
+function go(slug, state) {
+  if (slug === 'leaderboard' && !state) state = signedIn ? '내 순위 포함' : 'Default';
+  shell.showScreen(slug); shell.setState(state || 'Default'); render();
+}
+function markErrors() {
+  const state = shell.getState();
+  document.querySelectorAll('[data-err-in]').forEach(i => i.classList.toggle('err', i.dataset.errIn.split(',').includes(state)));
+}
+function afterAuth() { signedIn = true; go('start', '로그인 상태'); }
+function remember() { from = shell.getScreen(); fromState = shell.getState(); }
+
+document.addEventListener('click', e => {
+  const goBtn = e.target.closest('[data-go]');
+  if (goBtn) {
+    const t = goBtn.dataset.go;
+    if (t === 'start') go('start', signedIn ? '로그인 상태' : 'Default');
+    else { if (t === 'leaderboard' || t === 'records') remember(); go(t); }
+    return;
+  }
+  if (e.target.closest('[data-back]')) { go(from, fromState); return; }
+  if (e.target.closest('[data-logout]')) { signedIn = false; go('start'); return; }
+  if (e.target.closest('[data-retry-save]')) {
+    go('result', '저장 중');
+    setTimeout(() => { if (shell.getScreen() === 'result' && shell.getState() === '저장 중') go('result', '저장됨'); }, 900);
+    return;
+  }
+  if (e.target.closest('[data-reload-lb]')) { go('leaderboard', '불러오는 중'); setTimeout(() => { if (shell.getState() === '불러오는 중') go('leaderboard', signedIn ? '내 순위 포함' : 'Default'); }, 800); return; }
+  if (e.target.closest('[data-reload-rec]')) { go('records', '불러오는 중'); setTimeout(() => { if (shell.getState() === '불러오는 중') go('records'); }, 800); return; }
+  if (e.target.closest('[data-play]')) {
+    // 게임 플레이 자체는 guest-play-round 프로토타입이 다룬다. 여기서는 결과 화면으로 건너뛴다.
+    if (!signedIn) { go('result'); return; }
+    go('result', '저장 중');
+    setTimeout(() => { if (shell.getScreen() === 'result' && shell.getState() === '저장 중') go('result', '저장됨'); }, 900);
+  }
+});
+
+document.getElementById('login-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const pw = document.getElementById('l-pw').value;
+  if (pw === 'wrong' || !pw) { go('login', '잘못된 정보'); return; }
+  afterAuth();
+});
+document.getElementById('signup-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const email = document.getElementById('s-email').value.trim();
+  const pw = document.getElementById('s-pw').value;
+  const nick = document.getElementById('s-nick').value.trim();
+  if (!/^\S+@\S+\.\S+$/.test(email) || pw.length < 8 || nick.length < 2) { go('signup', '형식 오류'); return; }
+  if (TAKEN_EMAILS.includes(email.toLowerCase())) { go('signup', '이메일 이미 가입'); return; }
+  if (TAKEN_NICKS.some(n => n.toLowerCase() === nick.toLowerCase())) { go('signup', '닉네임 중복'); return; }
+  afterAuth();
+});
+
+/* 화면 선택기로 직접 들어갈 때도 목록, 오류 강조, 로그인 상태를 맞춘다. */
+document.getElementById('sh-state').addEventListener('change', () => {
+  const s = shell.getScreen(), st = shell.getState();
+  if (s === 'start') signedIn = st === '로그인 상태';
+  if (['result', 'leaderboard', 'records'].includes(s) && st !== 'Default' && !['불러오는 중', '불러오기 오류', '빈 상태'].includes(st)) signedIn = true;
+  render();
+});
+document.getElementById('sh-screen').addEventListener('change', render);
+window.addEventListener('hashchange', render);
+render();
+</script>
