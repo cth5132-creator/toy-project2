@@ -4,6 +4,19 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Home from "@/app/page";
 import { GuestGame } from "@/components/game/guest-game";
 
+// 이 파일의 게임 흐름 테스트는 로그인하지 않은 상태로 진행한다.
+vi.mock("@/lib/auth/browser", () => ({
+  getBrowserAuth: () => ({
+    watch: (listener: (state: { status: "signedOut" }) => void) => {
+      listener({ status: "signedOut" });
+      return () => {};
+    },
+    signIn: async () => ({ ok: false, reason: "invalid" }),
+    signUp: async () => ({ ok: false, reason: "unknown" }),
+    signOut: async () => {},
+  }),
+}));
+
 const NORMAL = () => 0.99; // 항상 정상 서류
 
 function stat(name: string) {
