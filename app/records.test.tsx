@@ -28,6 +28,7 @@ function fakeAuth(initial: AuthState) {
     },
     signIn: vi.fn(async () => ({ ok: true as const })),
     signUp: vi.fn(async () => ({ ok: true as const })),
+    changeNickname: vi.fn(async (nickname: string) => ({ ok: true as const, nickname })),
     signOut: vi.fn(async () => {}),
   };
   return service;

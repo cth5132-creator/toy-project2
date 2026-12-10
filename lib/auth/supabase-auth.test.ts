@@ -7,7 +7,8 @@ type Err = { code?: string; message: string } | null;
 type Session = { user: { id: string } } | null;
 
 function fakeClient(opts: {
-  available?: boolean;
+  check?: string;
+  change?: string | { error: Err };
   signUp?: { error: Err };
   signIn?: { error: Err };
   nickname?: string | null;
@@ -17,7 +18,13 @@ function fakeClient(opts: {
   const client = {
     rpc: vi.fn(async (name: string, args: unknown) => {
       calls.push(`rpc:${name}:${JSON.stringify(args)}`);
-      return { data: opts.available ?? true, error: null };
+      if (name === "change_nickname") {
+        const c = opts.change ?? "ok";
+        return typeof c === "string"
+          ? { data: c, error: null }
+          : { data: null, error: c.error };
+      }
+      return { data: opts.check ?? "ok", error: null };
     }),
     auth: {
       signUp: vi.fn(async (args: unknown) => {
@@ -66,9 +73,16 @@ const newcomer = {
 
 describe("가입", () => {
   test("닉네임을 쓰고 있으면 가입을 시도하지 않고 닉네임 중복을 알린다", async () => {
-    const { client } = fakeClient({ available: false });
+    const { client } = fakeClient({ check: "taken" });
     const result = await createSupabaseAuth(client).signUp(newcomer);
     expect(result).toEqual({ ok: false, reason: "nickname-taken" });
+    expect(client.auth.signUp).not.toHaveBeenCalled();
+  });
+
+  test("닉네임에 금칙어가 있으면 가입을 시도하지 않고 중복과 구별해 알린다", async () => {
+    const { client } = fakeClient({ check: "forbidden" });
+    const result = await createSupabaseAuth(client).signUp(newcomer);
+    expect(result).toEqual({ ok: false, reason: "nickname-forbidden" });
     expect(client.auth.signUp).not.toHaveBeenCalled();
   });
 
@@ -79,7 +93,7 @@ describe("가입", () => {
       nickname: "  새닉네임 ",
     });
     expect(result).toEqual({ ok: true });
-    expect(calls[0]).toBe('rpc:nickname_available:{"candidate":"새닉네임"}');
+    expect(calls[0]).toBe('rpc:nickname_check:{"candidate":"새닉네임"}');
     expect(calls[1]).toBe(
       'signUp:{"email":"a@example.com","password":"12345678","options":{"data":{"nickname":"새닉네임"}}}'
     );
@@ -114,6 +128,39 @@ describe("가입", () => {
     });
     const result = await createSupabaseAuth(client).signUp(newcomer);
     expect(result).toEqual({ ok: false, reason: "unknown" });
+  });
+});
+
+describe("닉네임 변경", () => {
+  test("앞뒤 공백을 뺀 닉네임으로 change_nickname을 부르고 새 닉네임을 돌려준다", async () => {
+    const { client, calls } = fakeClient({ change: "ok" });
+    const result = await createSupabaseAuth(client).changeNickname("  새이름 ");
+    expect(result).toEqual({ ok: true, nickname: "새이름" });
+    expect(calls).toContain('rpc:change_nickname:{"p_nickname":"새이름"}');
+  });
+
+  test.each(["invalid", "same", "taken", "forbidden"] as const)(
+    "서버가 %s로 답하면 같은 이유로 알린다",
+    async (reason) => {
+      const { client } = fakeClient({ change: reason });
+      expect(await createSupabaseAuth(client).changeNickname("새이름")).toEqual({
+        ok: false,
+        reason,
+      });
+    }
+  );
+
+  test("요청이 실패하거나 알 수 없는 답이 오면 알 수 없는 오류로 알린다", async () => {
+    const failed = fakeClient({ change: { error: { message: "net" } } });
+    expect(await createSupabaseAuth(failed.client).changeNickname("새이름")).toEqual({
+      ok: false,
+      reason: "unknown",
+    });
+    const odd = fakeClient({ change: "???" });
+    expect(await createSupabaseAuth(odd.client).changeNickname("새이름")).toEqual({
+      ok: false,
+      reason: "unknown",
+    });
   });
 });
 
