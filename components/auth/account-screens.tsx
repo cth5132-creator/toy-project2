@@ -22,7 +22,7 @@ import {
   type SignUpErrors,
 } from "@/lib/auth/validation";
 
-function ScreenFrame({
+export function ScreenFrame({
   title,
   description,
   onBack,
