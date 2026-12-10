@@ -242,7 +242,7 @@
         <p>쏟아지는 서류 더미 속에서 찍어도 되는 것만 골라 찍으세요. 잘못 찍으면 시말서입니다.</p>
       </div>
       <ul class="p-howto">
-        <li><strong>60초</strong> 동안 서류가 한 장씩 나옵니다.</li>
+        <li><strong>30초</strong> 동안 서류가 한 장씩 나옵니다.</li>
         <li>위쪽 <strong>결재 규정</strong>에 맞으면 도장, 어긋나면 반려하세요.</li>
         <li>잘못 처리하면 시말서. <strong>3장</strong>이면 바로 끝납니다.</li>
       </ul>
@@ -256,7 +256,7 @@
 
   <section data-screen="result" data-title="결과" data-states="시말서 3장 종료">
     <div class="p-result" data-component="new:ResultScreen">
-      <p class="p-why" data-r="why">60초 종료</p>
+      <p class="p-why" data-r="why">30초 종료</p>
       <div class="p-score"><small>최종 점수</small><strong data-r="rscore">380</strong><span>점</span></div>
       <dl class="p-summary" data-component="Card">
         <div><dt>정확도</dt><dd data-r="racc">86%</dd></div>
@@ -389,7 +389,7 @@ const STAGE = [
   { limit: 2600, trap: 0.5, gain: 30 },
   { limit: 2100, trap: 0.55, gain: 40 },
 ];
-const PENALTY = 20, ROUND_MS = 60000, STAGE_MS = 15000, MAX_STRIKES = 3, FEEDBACK_MS = 700;
+const PENALTY = 20, ROUND_MS = 30000, STAGE_MS = 7500, MAX_STRIKES = 3, FEEDBACK_MS = 700;
 const TITLES = ['출장비 정산서', '비품 구매 요청서', '회식비 청구서', '교육비 지원 신청서', '외주 용역 계약 품의서', '택시비 영수증 정산', '사무용 의자 교체 품의'];
 const PEOPLE = ['김민준 대리', '이서연 사원', '박지훈 과장', '최수아 주임', '정도윤 차장', '한예린 사원', '오세훈 대리'];
 const SIGNS = { '김민준 대리': '김민준', '이서연 사원': '이서연', '박지훈 과장': '박지훈', '최수아 주임': '최수아', '정도윤 차장': '정도윤', '한예린 사원': '한예린', '오세훈 대리': '오세훈' };
@@ -415,7 +415,7 @@ function createGame(root, mode) {
   let s;
   root.innerHTML = `
     <div class="g-hud" data-component="new:GameHud">
-      <div class="g-stat"><small>남은 시간</small><strong data-r="time">60</strong></div>
+      <div class="g-stat"><small>남은 시간</small><strong data-r="time">30</strong></div>
       <div class="g-stat"><small>단계</small><strong data-r="stage">1</strong></div>
       <div class="g-stat"><small>점수</small><strong data-r="score">0</strong></div>
       <div class="g-stat"><small>시말서</small><strong class="g-strikes" data-r="strikes">○○○</strong></div>
@@ -487,7 +487,7 @@ function createGame(root, mode) {
       const bar = $('dt'); if (bar) bar.style.width = Math.max(0, frac * 100) + '%';
       if (frac <= 0) resolve('miss');
     }
-    if (left <= 0) return end('60초 종료');
+    if (left <= 0) return end('30초 종료');
     requestAnimationFrame(tick);
   }
   function end(why) {
@@ -502,7 +502,7 @@ function createGame(root, mode) {
 function showResult(r) {
   const q = k => document.querySelector(`[data-r="${k}"]`);
   const acc = r.handled ? Math.round(r.correct / r.handled * 100) : 0;
-  q('why').textContent = r.why === '시말서 3장' ? '시말서 3장 — 즉시 종료' : '60초 종료';
+  q('why').textContent = r.why === '시말서 3장' ? '시말서 3장 — 즉시 종료' : '30초 종료';
   q('why').classList.toggle('bad', r.why === '시말서 3장');
   q('rscore').textContent = r.score;
   q('racc').textContent = r.handled ? acc + '%' : '–';
@@ -528,7 +528,7 @@ syncPlay();
 
 /* result-screen presets: dummy values when entered from the selector */
 const PRESETS = {
-  'Default': { why: '60초 종료', score: 380, correct: 19, handled: 22, missed: 3, strikes: 2 },
+  'Default': { why: '30초 종료', score: 380, correct: 19, handled: 22, missed: 3, strikes: 2 },
   '시말서 3장 종료': { why: '시말서 3장', score: 90, correct: 7, handled: 10, missed: 1, strikes: 3 },
 };
 document.getElementById('sh-state').addEventListener('change', e => {
