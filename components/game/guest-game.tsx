@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { LoginScreen, NicknameScreen, SignupScreen } from "@/components/auth/account-screens";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -24,6 +24,9 @@ import { getBrowserAuth } from "@/lib/auth/browser";
 import type { AuthService, AuthState } from "@/lib/auth/types";
 import { getBrowserRecords } from "@/lib/records/browser";
 import type { RecordsService } from "@/lib/records/types";
+import { getBrowserSound } from "@/lib/sound/browser";
+import { readSoundOn, writeSoundOn } from "@/lib/sound/preference";
+import type { SoundPlayer } from "@/lib/sound/types";
 import { cn } from "@/lib/utils";
 
 type Screen =
@@ -58,13 +61,19 @@ export function GuestGame({
   auth,
   records,
   newId = makeId,
+  sound,
 }: {
   random?: Random;
   auth?: AuthService;
   records?: RecordsService;
   newId?: () => string;
+  sound?: SoundPlayer;
 }) {
   const [screen, setScreen] = useState<Screen>("start");
+  const screenRef = useRef<Screen>("start");
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
   const [result, setResult] = useState<Result | null>(null);
   const [authState, setAuthState] = useState<AuthState>({ status: "loading" });
   // 브라우저에서 처음 필요할 때 만든다. 서버 렌더링 중에는 부르지 않는다.
@@ -78,6 +87,39 @@ export function GuestGame({
   // 순위표와 내 기록의 [돌아가기]가 돌아갈 화면.
   const [origin, setOrigin] = useState<"start" | "result">("start");
 
+  // 효과음. 켜짐 여부는 브라우저에 기억된 값이 있을 때만 읽는다.
+  const [soundOn, setSoundOn] = useState(true);
+  const soundOnRef = useRef(true);
+  const rawSound = () => sound ?? getBrowserSound();
+  const player = useMemo<SoundPlayer>(
+    () => ({
+      unlock: () => (sound ?? getBrowserSound()).unlock(),
+      play: (name, delay) => {
+        if (soundOnRef.current) (sound ?? getBrowserSound()).play(name, delay);
+      },
+      tick: (high) => {
+        if (soundOnRef.current) (sound ?? getBrowserSound()).tick(high);
+      },
+    }),
+    [sound]
+  );
+  useEffect(() => {
+    const on = readSoundOn();
+    soundOnRef.current = on;
+    queueMicrotask(() => setSoundOn(on));
+  }, []);
+
+  function toggleSound() {
+    const next = !soundOn;
+    soundOnRef.current = next;
+    setSoundOn(next);
+    writeSoundOn(next);
+    if (next) {
+      rawSound().unlock();
+      rawSound().play("enable");
+    }
+  }
+
   useEffect(() => {
     try {
       return service().watch(setAuthState);
@@ -90,6 +132,7 @@ export function GuestGame({
   const [roundKey, setRoundKey] = useState(0);
 
   function startNew() {
+    player.unlock();
     pendingRef.current = null;
     setSave({ status: "idle" });
     setRoundKey((k) => k + 1);
@@ -125,6 +168,14 @@ export function GuestGame({
       // 그사이 다른 판이 시작되었거나 결과 화면을 떠났으면 무시한다.
       if (pendingRef.current?.id !== pending.id) return;
       setSave(r.ok ? { status: "saved", previousBest: r.previousBest } : { status: "failed" });
+      if (
+        r.ok &&
+        r.previousBest !== null &&
+        pending.result.score > r.previousBest &&
+        screenRef.current === "result"
+      ) {
+        player.play("record");
+      }
     });
   }
 
@@ -139,6 +190,8 @@ export function GuestGame({
         <StartScreen
           authState={authState}
           onStart={startNew}
+          soundOn={soundOn}
+          onToggleSound={toggleSound}
           onLogin={() => setScreen("login")}
           onLogout={() => service().signOut()}
           onLeaderboard={() => open("leaderboard")}
@@ -186,7 +239,11 @@ export function GuestGame({
         <PlayScreen
           key={roundKey}
           random={random}
+          sound={player}
+          soundOn={soundOn}
+          onToggleSound={toggleSound}
           onEnd={(r) => {
+            player.play("end");
             setResult(r);
             setScreen("result");
             if (authState.status === "signedIn") {
@@ -232,8 +289,21 @@ export function GuestGame({
   );
 }
 
+function SoundToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+      <span>효과음 {on ? "켜짐" : "꺼짐"}</span>
+      <Button variant="ghost" size="sm" onClick={onToggle}>
+        {on ? "소리 끄기" : "소리 켜기"}
+      </Button>
+    </div>
+  );
+}
+
 function StartScreen({
   authState,
+  soundOn,
+  onToggleSound,
   onStart,
   onLogin,
   onLogout,
@@ -242,6 +312,8 @@ function StartScreen({
   onNickname,
 }: {
   authState: AuthState;
+  soundOn: boolean;
+  onToggleSound: () => void;
   onStart: () => void;
   onLogin: () => void;
   onLogout: () => void;
@@ -274,6 +346,7 @@ function StartScreen({
           </>
         )}
       </div>
+      <SoundToggle on={soundOn} onToggle={onToggleSound} />
       <div className="grid justify-items-center gap-2.5 text-center">
         <div
           aria-hidden="true"
@@ -356,9 +429,15 @@ function strikeDots(strikes: number) {
 
 function PlayScreen({
   random,
+  sound,
+  soundOn,
+  onToggleSound,
   onEnd,
 }: {
   random: Random;
+  sound: SoundPlayer;
+  soundOn: boolean;
+  onToggleSound: () => void;
   onEnd: (result: Result) => void;
 }) {
   const [round, setRound] = useState(() =>
@@ -384,6 +463,28 @@ function PlayScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 종료 순간에 한 번만 결과를 넘긴다.
   }, [over]);
 
+  // 판정이 새로 생길 때: 도장·반려 소리 직후에 판정 소리를 잇는다.
+  const lastFeedback = useRef<unknown>(null);
+  useEffect(() => {
+    const f = round.feedback;
+    if (!f || f === lastFeedback.current) return;
+    lastFeedback.current = f;
+    if (f.kind === "miss") {
+      sound.play("miss");
+      return;
+    }
+    sound.play(round.stamped === "reject" ? "reject" : "stamp");
+    sound.play(f.kind === "good" ? "good" : "bad", 0.09);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 판정 객체가 바뀔 때만 소리를 낸다.
+  }, [round.feedback]);
+
+  const lastStage = useRef(round.stage);
+  useEffect(() => {
+    if (round.stage > lastStage.current) sound.play("stage");
+    lastStage.current = round.stage;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 단계가 오를 때만 소리를 낸다.
+  }, [round.stage]);
+
   function handle(action: Action) {
     setRound((r) => stamp(r, action, performance.now()));
   }
@@ -392,6 +493,13 @@ function PlayScreen({
     30,
     Math.max(0, Math.ceil((ROUND_MS - (now - round.startedAt)) / 1000))
   );
+  // 남은 시간이 5초 이하로 줄면 숫자가 바뀔 때마다 째깍, 3초 이하는 한 옥타브 높게.
+  useEffect(() => {
+    if (over || left < 1 || left > 5 || document.hidden) return;
+    sound.tick(left <= 3);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 남은 초가 바뀔 때만 소리를 낸다.
+  }, [left]);
+
   const rules = approvalRules(round.stage, round.today);
   const { feedback } = round;
   const timeLeft = feedback
@@ -408,6 +516,7 @@ function PlayScreen({
           {strikeDots(round.strikes)}
         </Stat>
       </div>
+      <SoundToggle on={soundOn} onToggle={onToggleSound} />
 
       <section className="rounded-lg border px-3 py-2 text-[13px]">
         <h3 className="mb-1 text-xs font-semibold text-muted-foreground">
