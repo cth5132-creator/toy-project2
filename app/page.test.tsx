@@ -46,10 +46,10 @@ describe("시작 화면", () => {
 });
 
 describe("한 판 진행", () => {
-  test("게임 시작을 누르면 60초, 1단계, 점수 0, 시말서 0장으로 첫 서류가 나온다", () => {
+  test("게임 시작을 누르면 30초, 1단계, 점수 0, 시말서 0장으로 첫 서류가 나온다", () => {
     render(<GuestGame random={NORMAL} />);
     start();
-    expect(within(stat("남은 시간")).getByText("60")).toBeInTheDocument();
+    expect(within(stat("남은 시간")).getByText("30")).toBeInTheDocument();
     expect(within(stat("단계")).getByText("1")).toBeInTheDocument();
     expect(within(stat("점수")).getByText("0")).toBeInTheDocument();
     expect(stat("시말서")).toHaveTextContent("○○○");
@@ -61,16 +61,16 @@ describe("한 판 진행", () => {
     expect(screen.getByRole("button", { name: "도장" })).toBeInTheDocument();
   });
 
-  test("시간이 흐르면 남은 시간이 줄고 15초마다 단계와 결재 규정이 하나씩 늘어난다", () => {
+  test("시간이 흐르면 남은 시간이 줄고 7.5초마다 단계와 결재 규정이 하나씩 늘어난다", () => {
     render(<GuestGame random={NORMAL} />);
     start();
     wait(1100);
-    expect(within(stat("남은 시간")).getByText("59")).toBeInTheDocument();
-    // 서류를 처리하며 15초를 넘긴다 (놓친 서류는 점수에 영향이 없다).
-    wait(14_000);
+    expect(within(stat("남은 시간")).getByText("29")).toBeInTheDocument();
+    // 서류를 처리하며 7.5초를 넘긴다 (놓친 서류는 점수에 영향이 없다).
+    wait(6_500);
     expect(within(stat("단계")).getByText("2")).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
-    wait(15_000);
+    wait(7_500);
     expect(within(stat("단계")).getByText("3")).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
@@ -139,11 +139,11 @@ describe("결과 화면", () => {
     ).toBeInTheDocument();
   });
 
-  test("60초가 지나면 60초 종료와 함께 결과 화면으로 가고, 처리한 서류가 없으면 정확도는 –이다", () => {
+  test("30초가 지나면 30초 종료와 함께 결과 화면으로 가고, 처리한 서류가 없으면 정확도는 –이다", () => {
     render(<GuestGame random={NORMAL} />);
     start();
-    wait(60_100);
-    expect(screen.getByText("60초 종료")).toBeInTheDocument();
+    wait(30_100);
+    expect(screen.getByText("30초 종료")).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "정확도" })).getByText("–")).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "올바른 처리" })).getByText("0 / 0장")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "놓친 서류" })).not.toHaveTextContent("0장");
@@ -153,7 +153,7 @@ describe("결과 화면", () => {
     render(<GuestGame random={NORMAL} />);
     playToStrikeEnd();
     fireEvent.click(screen.getByRole("button", { name: "한 판 더" }));
-    expect(within(stat("남은 시간")).getByText("60")).toBeInTheDocument();
+    expect(within(stat("남은 시간")).getByText("30")).toBeInTheDocument();
     expect(within(stat("점수")).getByText("0")).toBeInTheDocument();
     expect(stat("시말서")).toHaveTextContent("○○○");
     expect(screen.getByRole("status")).toBeEmptyDOMElement();

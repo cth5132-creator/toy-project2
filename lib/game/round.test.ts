@@ -47,7 +47,7 @@ function withDoc(round: Round, doc: ApprovalDocument): Round {
 
 // 해당 단계가 막 시작된 시점에 새 서류가 막 나온 상태.
 function roundAtStage(stage: number, doc: ApprovalDocument): Round {
-  const t = stage * 15_000;
+  const t = stage * 7_500;
   return { ...startRound(0, NORMAL, TODAY), stage, doc, docShownAt: t };
 }
 
@@ -75,14 +75,14 @@ describe("시작", () => {
 });
 
 describe("단계와 결재 규정", () => {
-  test("단계는 15초마다 하나씩 오르고 4단계에서 멈춘다", () => {
+  test("단계는 7.5초마다 하나씩 오르고 4단계에서 멈춘다", () => {
     expect(stageAt(0)).toBe(0);
-    expect(stageAt(14_999)).toBe(0);
-    expect(stageAt(15_000)).toBe(1);
-    expect(stageAt(29_999)).toBe(1);
-    expect(stageAt(30_000)).toBe(2);
-    expect(stageAt(45_000)).toBe(3);
-    expect(stageAt(59_999)).toBe(3);
+    expect(stageAt(7_499)).toBe(0);
+    expect(stageAt(7_500)).toBe(1);
+    expect(stageAt(14_999)).toBe(1);
+    expect(stageAt(15_000)).toBe(2);
+    expect(stageAt(22_500)).toBe(3);
+    expect(stageAt(29_999)).toBe(3);
   });
 
   test("결재 규정은 단계마다 하나씩 늘고 앞선 규정은 바뀌지 않는다", () => {
@@ -100,9 +100,9 @@ describe("단계와 결재 규정", () => {
 
   test("진행 중 시간이 흐르면 단계가 오른다", () => {
     let r = startRound(0, NORMAL, TODAY);
-    r = advance(r, 15_000);
+    r = advance(r, 7_500);
     expect(r.stage).toBe(1);
-    r = advance(r, 45_000);
+    r = advance(r, 22_500);
     expect(r.stage).toBe(3);
   });
 });
@@ -164,15 +164,15 @@ describe("처리와 판정", () => {
 
   test("함정 서류를 반려하면 결격 사유가 보이고 높은 단계일수록 가점이 크다", () => {
     const doc = { ...trapDoc, limitMs: 2100 };
-    const r = stamp(roundAtStage(3, doc), "reject", 47_099); // 제한 시간 직전
+    const r = stamp(roundAtStage(3, doc), "reject", 24_599); // 제한 시간 직전
     expect(r.score).toBe(40);
     expect(r.feedback?.text).toContain("+40");
     expect(r.feedback?.text).toContain("금액 한도 초과");
   });
 
   test("가점은 단계별로 10, 20, 30, 40점이다", () => {
-    const gains = [0, 15_000, 30_000, 45_000].map((t) => {
-      const stage = t / 15_000;
+    const gains = [0, 7_500, 15_000, 22_500].map((t) => {
+      const stage = t / 7_500;
       const doc = { ...okDoc, limitMs: [4000, 3200, 2600, 2100][stage] };
       return stamp(roundAtStage(stage, doc), "approve", t + doc.limitMs - 1)
         .score;
@@ -243,7 +243,7 @@ describe("속도 보너스", () => {
 
   test("높은 단계일수록 최대 보너스가 크다", () => {
     const doc = { ...trapDoc, limitMs: 2100 };
-    const r = stamp(roundAtStage(3, doc), "reject", 45_000);
+    const r = stamp(roundAtStage(3, doc), "reject", 22_500);
     expect(r.score).toBe(60);
     expect(r.feedback?.text).toContain("(속도 +20)");
     expect(r.feedback?.text).toContain("금액 한도 초과");
@@ -309,32 +309,32 @@ describe("종료", () => {
     expect(r.over).toBe("strikes");
   });
 
-  test("60초가 되면 판이 끝난다", () => {
+  test("30초가 되면 판이 끝난다", () => {
     let r = startRound(0, NORMAL, TODAY);
-    r = advance(r, 59_999);
+    r = advance(r, 29_999);
     expect(r.over).toBeNull();
-    r = advance(r, 60_000);
+    r = advance(r, 30_000);
     expect(r.over).toBe("time");
   });
 
-  test("시말서 3장째 판정이 보이는 중에 60초가 지나도 종료 사유는 시말서다", () => {
+  test("시말서 3장째 판정이 보이는 중에 30초가 지나도 종료 사유는 시말서다", () => {
     let r = withDoc(startRound(0, NORMAL, TODAY), okDoc);
     r = { ...r, strikes: 2 };
-    r = stamp(r, "reject", 59_600);
+    r = stamp(r, "reject", 29_600);
     expect(r.strikes).toBe(3);
-    expect(advance(r, 60_000).over).toBe("strikes");
+    expect(advance(r, 30_000).over).toBe("strikes");
   });
 
   test("끝난 판은 입력과 시간 경과를 받지 않는다", () => {
-    const over = advance(startRound(0, NORMAL, TODAY), 60_000);
-    expect(stamp(over, "approve", 60_100)).toEqual(over);
-    expect(advance(over, 61_000)).toEqual(over);
+    const over = advance(startRound(0, NORMAL, TODAY), 30_000);
+    expect(stamp(over, "approve", 30_100)).toEqual(over);
+    expect(advance(over, 31_000)).toEqual(over);
   });
 });
 
 describe("결과", () => {
   test("정확도는 올바른 처리 ÷ 처리한 전체를 백분율 정수로 보여 준다", () => {
-    const base = advance(startRound(0, NORMAL, TODAY), 60_000);
+    const base = advance(startRound(0, NORMAL, TODAY), 30_000);
     const r = { ...base, correct: 19, handled: 22, missed: 3, strikes: 2, score: 380 };
     expect(summarize(r)).toEqual({
       reason: "time",
@@ -348,7 +348,7 @@ describe("결과", () => {
   });
 
   test("처리한 서류가 없으면 정확도는 없다", () => {
-    const r = advance(startRound(0, NORMAL, TODAY), 60_000);
+    const r = advance(startRound(0, NORMAL, TODAY), 30_000);
     expect(summarize(r).accuracy).toBeNull();
   });
 

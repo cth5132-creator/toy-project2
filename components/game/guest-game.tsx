@@ -83,7 +83,7 @@ function StartScreen({ onStart }: { onStart: () => void }) {
       </div>
       <ul className="grid list-disc gap-1.5 rounded-lg border p-4 pl-8 text-sm leading-relaxed">
         <li>
-          <strong>60초</strong> 동안 서류가 한 장씩 나옵니다.
+          <strong>30초</strong> 동안 서류가 한 장씩 나옵니다.
         </li>
         <li>
           위쪽 <strong>결재 규정</strong>에 맞으면 도장, 어긋나면 반려하세요.
@@ -167,7 +167,7 @@ function PlayScreen({
   }
 
   const left = Math.min(
-    60,
+    30,
     Math.max(0, Math.ceil((ROUND_MS - (now - round.startedAt)) / 1000))
   );
   const rules = approvalRules(round.stage, round.today);
@@ -327,7 +327,7 @@ function ResultScreen({
           byStrikes && "font-semibold text-destructive"
         )}
       >
-        {byStrikes ? "시말서 3장 — 즉시 종료" : "60초 종료"}
+        {byStrikes ? "시말서 3장 — 즉시 종료" : "30초 종료"}
       </p>
       <div
         role="group"

@@ -47,9 +47,9 @@ export type Result = {
   missed: number;
 };
 
-export const ROUND_MS = 60_000;
+export const ROUND_MS = 30_000;
 export const MAX_STRIKES = 3;
-const STAGE_MS = 15_000;
+const STAGE_MS = 7_500;
 const FEEDBACK_MS = 700;
 const PENALTY = 20;
 const AMOUNT_LIMIT = 1_000_000;
