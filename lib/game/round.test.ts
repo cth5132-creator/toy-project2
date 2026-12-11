@@ -4,6 +4,7 @@ import {
   advance,
   approvalRules,
   makeDocument,
+  pickRules,
   stageAt,
   stamp,
   startRound,
@@ -32,6 +33,9 @@ const okDoc: ApprovalDocument = {
   writtenOn: new Date(2026, 11, 5),
   recipient: "재무팀",
   signature: "김민준",
+  attachments: 2,
+  approved: true,
+  docNo: "2026-001",
   violation: null,
   limitMs: 4000,
 };
@@ -355,5 +359,134 @@ describe("결과", () => {
   test("시말서로 끝나면 종료 사유가 시말서다", () => {
     const r = { ...startRound(0, NORMAL, TODAY), over: "strikes" as const, strikes: 3 };
     expect(summarize(r).reason).toBe("strikes");
+  });
+});
+
+const ALL_RULES = ["sign", "amount", "date", "recipient", "attach", "approver", "minAmount", "docNo"] as const;
+
+// 모든 규정을 서류 필드만 보고 독립적으로 검사한다.
+function brokenAll(d: ApprovalDocument): string[] {
+  const broken: string[] = [];
+  if (d.signature === null) broken.push("sign");
+  if (d.amount > 1_000_000) broken.push("amount");
+  if (d.writtenOn.getTime() > TODAY.getTime()) broken.push("date");
+  if (d.recipient !== "재무팀") broken.push("recipient");
+  if (d.attachments < 1) broken.push("attach");
+  if (!d.approved) broken.push("approver");
+  if (d.amount < 10_000) broken.push("minAmount");
+  if (d.docNo === null) broken.push("docNo");
+  return broken;
+}
+
+describe("한 판마다 뽑히는 결재 규정", () => {
+  test("규정 풀 8개 중 서로 다른 4개가 뽑히고 풀 밖의 규정은 없다", () => {
+    const rand = seeded(3);
+    for (let i = 0; i < 500; i++) {
+      const rules = pickRules(rand);
+      expect(rules).toHaveLength(4);
+      expect(new Set(rules).size).toBe(4);
+      for (const r of rules) expect(ALL_RULES).toContain(r);
+    }
+  });
+
+  test("같은 무작위 값이면 같은 규정과 순서가, 다른 값이면 다른 조합이 나오고 모든 규정이 뽑힌다", () => {
+    expect(pickRules(seeded(5))).toEqual(pickRules(seeded(5)));
+    const seen = new Set<string>();
+    const combos = new Set<string>();
+    const rand = seeded(11);
+    for (let i = 0; i < 2000; i++) {
+      const rules = pickRules(rand);
+      combos.add(rules.join());
+      rules.forEach((r) => seen.add(r));
+    }
+    expect(combos.size).toBeGreaterThan(100);
+    expect([...seen].sort()).toEqual([...ALL_RULES].sort());
+  });
+
+  test("한 판이 시작될 때 규정이 정해지고 판이 흐르는 동안 바뀌지 않는다", () => {
+    let r = startRound(0, seeded(9), TODAY);
+    const rules = [...r.rules];
+    expect(rules).toHaveLength(4);
+    for (let t = 1000; t <= 29_000; t += 1000) {
+      r = advance(r, t);
+      expect(r.rules).toEqual(rules);
+    }
+  });
+
+  test("단계마다 뽑힌 순서대로 규정이 하나씩 늘고 앞선 규정은 바뀌지 않는다", () => {
+    const rules = ["docNo", "minAmount", "approver", "attach"] as const;
+    const texts = [0, 1, 2, 3].map((s) => approvalRules(s, TODAY, [...rules]));
+    expect(texts[3]).toEqual([
+      "문서번호가 있어야 합니다",
+      "금액이 10,000원 이상이어야 합니다",
+      "팀장 확인이 있어야 합니다",
+      "첨부 서류가 1건 이상이어야 합니다",
+    ]);
+    for (let s = 0; s < 3; s++) expect(texts[s]).toEqual(texts[3].slice(0, s + 1));
+  });
+
+  test("어떤 조합에서도 함정 서류는 지금까지 나온 규정 중 정확히 하나만 어기고 정상 서류는 모든 규정을 지킨다", () => {
+    const rand = seeded(21);
+    for (let c = 0; c < 40; c++) {
+      const rules = pickRules(rand);
+      for (let stage = 0; stage < 4; stage++) {
+        for (let i = 0; i < 150; i++) {
+          const d = makeDocument(stage, rand, TODAY, rules);
+          const broken = brokenAll(d);
+          if (d.violation === null) {
+            expect(broken).toEqual([]);
+          } else {
+            expect(broken).toEqual([d.violation]);
+            expect(rules.slice(0, stage + 1)).toContain(d.violation);
+          }
+        }
+      }
+    }
+  });
+
+  test("규정 조합과 관계없이 처리 제한 시간, 함정 비율, 점수 계산이 같다", () => {
+    const a = ["sign", "amount", "date", "recipient"] as const;
+    const b = ["docNo", "attach", "approver", "minAmount"] as const;
+    for (const stage of [0, 1, 2, 3]) {
+      expect(makeDocument(stage, NORMAL, TODAY, [...a]).limitMs).toBe(
+        makeDocument(stage, NORMAL, TODAY, [...b]).limitMs
+      );
+    }
+    const ratio = (rules: readonly (typeof ALL_RULES)[number][]) => {
+      const rand = seeded(33);
+      let traps = 0;
+      for (let i = 0; i < 4000; i++) {
+        if (makeDocument(3, rand, TODAY, [...rules]).violation) traps++;
+      }
+      return traps / 4000;
+    };
+    expect(Math.abs(ratio(a) - ratio(b))).toBeLessThan(0.03);
+    // 같은 판정이면 규정 조합과 무관하게 같은 점수와 시말서가 된다.
+    for (const rules of [a, b]) {
+      const r0 = { ...withDoc(startRound(0, NORMAL, TODAY), okDoc), rules: [...rules] };
+      const good = stamp(r0, "approve", 0);
+      expect(good.score).toBe(15);
+      const bad = stamp(withDoc(r0, { ...okDoc, violation: "sign" }), "approve", 0);
+      expect(bad.strikes).toBe(1);
+      expect(bad.score).toBe(0);
+    }
+  });
+
+  test("새 규정을 어긴 함정 서류를 반려하면 결격 사유가, 도장을 찍으면 시말서와 이유가 보인다", () => {
+    const reasons = {
+      attach: "첨부 서류 없음",
+      approver: "팀장 확인 누락",
+      minAmount: "최소 금액",
+      docNo: "문서번호 누락",
+    } as const;
+    for (const [key, text] of Object.entries(reasons)) {
+      const trap = { ...okDoc, violation: key as keyof typeof reasons };
+      const rejected = stamp(withDoc(startRound(0, NORMAL, TODAY), trap), "reject", 100);
+      expect(rejected.feedback?.kind).toBe("good");
+      expect(rejected.feedback?.text).toContain(text);
+      const approved = stamp(withDoc(startRound(0, NORMAL, TODAY), trap), "approve", 100);
+      expect(approved.feedback?.text).toContain("시말서");
+      expect(approved.feedback?.text).toContain(text);
+    }
   });
 });

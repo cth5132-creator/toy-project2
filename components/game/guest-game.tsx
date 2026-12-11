@@ -18,6 +18,7 @@ import {
   type Action,
   type ApprovalDocument,
   type Random,
+  type RuleKey,
   type Result,
 } from "@/lib/game/round";
 import { getBrowserAuth } from "@/lib/auth/browser";
@@ -607,7 +608,7 @@ function PlayScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 남은 초가 바뀔 때만 소리를 낸다.
   }, [left]);
 
-  const rules = approvalRules(round.stage, round.today);
+  const rules = approvalRules(round.stage, round.today, round.rules);
   const { feedback } = round;
   const timeLeft = feedback
     ? 0
@@ -654,6 +655,7 @@ function PlayScreen({
       <div className="relative flex min-h-[260px] flex-1 items-center justify-center">
         <DocumentView
           doc={round.doc}
+          rules={round.rules}
           stamped={round.stamped}
           timeLeft={timeLeft}
           dimmed={feedback?.kind === "miss"}
@@ -692,11 +694,13 @@ function PlayScreen({
 
 function DocumentView({
   doc,
+  rules,
   stamped,
   timeLeft,
   dimmed,
 }: {
   doc: ApprovalDocument;
+  rules: RuleKey[];
   stamped: Action | null;
   timeLeft: number;
   dimmed: boolean;
@@ -720,6 +724,24 @@ function DocumentView({
         <dd className="tabular-nums">{formatKoreanDate(doc.writtenOn)}</dd>
         <dt className="text-muted-foreground">수신처</dt>
         <dd>{doc.recipient}</dd>
+        {rules.includes("docNo") && (
+          <>
+            <dt className="text-muted-foreground">문서번호</dt>
+            <dd className="tabular-nums">{doc.docNo ?? "없음"}</dd>
+          </>
+        )}
+        {rules.includes("attach") && (
+          <>
+            <dt className="text-muted-foreground">첨부</dt>
+            <dd className="tabular-nums">{doc.attachments}건</dd>
+          </>
+        )}
+        {rules.includes("approver") && (
+          <>
+            <dt className="text-muted-foreground">팀장 확인</dt>
+            <dd>{doc.approved ? "확인됨" : "없음"}</dd>
+          </>
+        )}
       </dl>
       <div className="mt-3 flex items-center justify-end gap-2 text-[13px] text-muted-foreground">
         담당자 서명
