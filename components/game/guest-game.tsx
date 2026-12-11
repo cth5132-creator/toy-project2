@@ -27,6 +27,8 @@ import type { RecordsService } from "@/lib/records/types";
 import { getBrowserSound } from "@/lib/sound/browser";
 import { readSoundOn, writeSoundOn } from "@/lib/sound/preference";
 import type { SoundPlayer } from "@/lib/sound/types";
+import { getBrowserSharer } from "@/lib/share/browser";
+import { shareText, type ShareOutcome, type Sharer } from "@/lib/share/share";
 import { getBrowserHaptics } from "@/lib/haptics/browser";
 import { readVibrationOn, writeVibrationOn } from "@/lib/haptics/preference";
 import type { HapticName, Haptics } from "@/lib/haptics/types";
@@ -66,6 +68,7 @@ export function GuestGame({
   newId = makeId,
   sound,
   haptics,
+  sharer,
 }: {
   random?: Random;
   auth?: AuthService;
@@ -73,6 +76,7 @@ export function GuestGame({
   newId?: () => string;
   sound?: SoundPlayer;
   haptics?: Haptics;
+  sharer?: Sharer;
 }) {
   const [screen, setScreen] = useState<Screen>("start");
   const screenRef = useRef<Screen>("start");
@@ -108,6 +112,14 @@ export function GuestGame({
     }),
     [sound]
   );
+  // 공유. 시트도 복사도 쓸 수 없으면 버튼이 보이지 않는다.
+  const [canShare, setCanShare] = useState(false);
+  const shareService = () => sharer ?? getBrowserSharer();
+  useEffect(() => {
+    const can = (sharer ?? getBrowserSharer()).available();
+    queueMicrotask(() => setCanShare(can));
+  }, [sharer]);
+
   // 진동. 낼 수 없는 기기에서는 버튼도 보이지 않는다.
   const [canVibrate, setCanVibrate] = useState(false);
   const [vibrationOn, setVibrationOn] = useState(true);
@@ -300,6 +312,10 @@ export function GuestGame({
           result={result}
           signedIn={authState.status === "signedIn"}
           canLogin={authState.status !== "unavailable"}
+          canShare={canShare}
+          onShare={() =>
+            shareService().share(shareText(result, `${window.location.origin}/`))
+          }
           onLogin={() => setScreen("login")}
           save={save}
           onRetrySave={persist}
@@ -739,6 +755,8 @@ function ResultScreen({
   result,
   signedIn,
   canLogin,
+  canShare,
+  onShare,
   onLogin,
   save,
   onRetrySave,
@@ -749,6 +767,8 @@ function ResultScreen({
   result: Result;
   signedIn: boolean;
   canLogin: boolean;
+  canShare: boolean;
+  onShare: () => Promise<ShareOutcome>;
   onLogin: () => void;
   save: SaveState;
   onRetrySave: () => void;
@@ -757,6 +777,25 @@ function ResultScreen({
   onQuit: () => void;
 }) {
   const byStrikes = result.reason === "strikes";
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+  }, []);
+
+  // 공유 시트가 열려 있는 동안 다시 누르면 시트가 거절해 복사로 넘어가므로 무시한다.
+  const sharing = useRef(false);
+  async function handleShare() {
+    if (sharing.current) return;
+    sharing.current = true;
+    const outcome = await onShare().finally(() => {
+      sharing.current = false;
+    });
+    if (outcome !== "copied") return;
+    setCopied(true);
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+  }
 
   return (
     <div className="flex flex-1 flex-col gap-5 pt-6">
@@ -792,6 +831,16 @@ function ResultScreen({
         <Summary label="시말서">{strikeDots(result.strikes)}</Summary>
         <Summary label="놓친 서류">{`${result.missed}장`}</Summary>
       </dl>
+      {canShare && (
+        <div className="grid justify-items-center gap-1">
+          <Button variant="outline" className="h-12 w-full text-base" onClick={handleShare}>
+            점수 공유하기
+          </Button>
+          <p role="status" className="min-h-4 text-xs text-muted-foreground">
+            {copied && "복사했어요"}
+          </p>
+        </div>
+      )}
       {!signedIn && (
         <p className="text-center text-xs text-muted-foreground">
           로그인하지 않은 플레이는 기록되지 않습니다.{" "}
