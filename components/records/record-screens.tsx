@@ -22,6 +22,8 @@ import type {
   MyRecords,
   RecordsService,
 } from "@/lib/records/types";
+import { summarizePlays, trendBars } from "@/lib/records/trend";
+import type { PlayRecord } from "@/lib/records/types";
 import { cn } from "@/lib/utils";
 
 type Load<T> =
@@ -308,6 +310,7 @@ export function RecordsScreen({
                 </CardContent>
               </Card>
             )}
+            <TrendSection plays={state.data.plays} bestId={state.data.best?.id ?? null} />
             <p className="text-sm font-semibold">
               최근 플레이{" "}
               <span className="font-normal text-muted-foreground">
@@ -343,5 +346,66 @@ export function RecordsScreen({
           </>
         ))}
     </ScreenFrame>
+  );
+}
+
+function TrendStat({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-md bg-muted px-1.5 py-1.5 text-center">
+      <small className="block text-[11px] text-muted-foreground">{label}</small>
+      <strong className="text-base tabular-nums">{children}</strong>
+    </div>
+  );
+}
+
+// 최근 판들의 점수 흐름(막대)과 요약. 지금 화면이 불러온 판만으로 계산한다.
+function TrendSection({ plays, bestId }: { plays: PlayRecord[]; bestId: string | null }) {
+  const summary = summarizePlays(plays);
+  const bars = trendBars(plays);
+  const scores = plays.map((p) => p.score);
+  const description = `최근 ${plays.length}판의 점수 흐름. 가장 최근 ${plays[0].score}점, 이 중 최고 ${Math.max(...scores)}점.`;
+
+  return (
+    <section aria-label="최근 흐름" className="grid gap-2">
+      <p className="text-sm font-semibold">
+        최근 흐름{" "}
+        <span className="font-normal text-muted-foreground">· 최근 {summary.count}판</span>
+      </p>
+      <div className="grid grid-cols-4 gap-1.5">
+        <TrendStat label="판 수">{summary.count}</TrendStat>
+        <TrendStat label="평균 점수">{summary.averageScore}</TrendStat>
+        <TrendStat label="평균 정확도">
+          {summary.averageAccuracy === null ? "–" : `${summary.averageAccuracy}%`}
+        </TrendStat>
+        <TrendStat label="시말서 종료">{summary.strikeEnds}</TrendStat>
+      </div>
+      {bars.length >= 2 && (
+        <div className="grid gap-1">
+          <div
+            role="img"
+            aria-label={description}
+            className="flex h-24 items-end gap-0.5 rounded-lg border bg-card px-2 pt-2"
+          >
+            {bars.map((b) => (
+              <div
+                key={b.id}
+                data-best={b.id === bestId ? "true" : undefined}
+                style={{ height: `${b.ratio * 100}%` }}
+                className={cn(
+                  "min-w-0 flex-1 rounded-t-sm bg-muted-foreground/40",
+                  b.id === bestId && "bg-primary"
+                )}
+              />
+            ))}
+          </div>
+          <p className="flex justify-between text-xs text-muted-foreground">
+            <span>오래된 판</span>
+            <span>
+              {bars.some((b) => b.id === bestId) && "진한 막대는 최고 기록 · "}가장 최근 {plays[0].score}점
+            </span>
+          </p>
+        </div>
+      )}
+    </section>
   );
 }
