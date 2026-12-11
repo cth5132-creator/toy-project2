@@ -1,4 +1,12 @@
-export type RuleKey = "sign" | "amount" | "date" | "recipient";
+export type RuleKey =
+  | "sign"
+  | "amount"
+  | "date"
+  | "recipient"
+  | "attach"
+  | "approver"
+  | "minAmount"
+  | "docNo";
 export type Action = "approve" | "reject";
 export type EndReason = "time" | "strikes";
 export type Random = () => number;
@@ -10,6 +18,10 @@ export type ApprovalDocument = {
   writtenOn: Date;
   recipient: string;
   signature: string | null;
+  // 새 규정이 뽑힌 판에서만 서류에 보이는 값. 모든 서류가 항상 만들어 둔다.
+  attachments: number;
+  approved: boolean;
+  docNo: string | null;
   violation: RuleKey | null;
   limitMs: number;
 };
@@ -23,6 +35,8 @@ export type Round = {
   startedAt: number;
   today: Date;
   rand: Random;
+  // 이번 판에 뽑힌 결재 규정. 단계 순서대로 하나씩 보인다.
+  rules: RuleKey[];
   stage: number;
   score: number;
   strikes: number;
@@ -53,6 +67,8 @@ const STAGE_MS = 7_500;
 const FEEDBACK_MS = 700;
 const PENALTY = 20;
 const AMOUNT_LIMIT = 1_000_000;
+const AMOUNT_MIN = 10_000;
+const RULES_PER_ROUND = 4;
 const MAX_SPEED_BONUS_RATIO = 0.5;
 
 const STAGES = [
@@ -61,12 +77,38 @@ const STAGES = [
   { limitMs: 2600, trapRatio: 0.5, gain: 30 },
   { limitMs: 2100, trapRatio: 0.55, gain: 40 },
 ];
-const RULE_KEYS: RuleKey[] = ["sign", "amount", "date", "recipient"];
+// 규정 풀. 한 판을 시작할 때 이 중 4개가 순서까지 무작위로 뽑힌다.
+const RULE_POOL: RuleKey[] = [
+  "sign",
+  "amount",
+  "date",
+  "recipient",
+  "attach",
+  "approver",
+  "minAmount",
+  "docNo",
+];
+const DEFAULT_RULES: RuleKey[] = RULE_POOL.slice(0, RULES_PER_ROUND);
 const REASONS: Record<RuleKey, string> = {
   sign: "담당자 서명 누락",
   amount: "금액 한도 초과",
   date: "작성일이 오늘 이후",
   recipient: "수신처가 재무팀이 아님",
+  attach: "첨부 서류 없음",
+  approver: "팀장 확인 누락",
+  minAmount: "금액이 최소 금액 미만",
+  docNo: "문서번호 누락",
+};
+const RULE_TEXT: Record<RuleKey, (today: Date) => string> = {
+  sign: () => "담당자 서명이 있어야 합니다",
+  amount: () => "금액이 1,000,000원 이하여야 합니다",
+  date: (today) =>
+    `작성일이 오늘(${today.getMonth() + 1}월 ${today.getDate()}일) 이후면 안 됩니다`,
+  recipient: () => "수신처가 재무팀이어야 합니다",
+  attach: () => "첨부 서류가 1건 이상이어야 합니다",
+  approver: () => "팀장 확인이 있어야 합니다",
+  minAmount: () => "금액이 10,000원 이상이어야 합니다",
+  docNo: () => "문서번호가 있어야 합니다",
 };
 
 const TITLES = [
@@ -103,20 +145,30 @@ export function stageAt(elapsedMs: number): number {
   );
 }
 
-export function approvalRules(stage: number, today: Date): string[] {
-  const rules = [
-    "담당자 서명이 있어야 합니다",
-    "금액이 1,000,000원 이하여야 합니다",
-    `작성일이 오늘(${today.getMonth() + 1}월 ${today.getDate()}일) 이후면 안 됩니다`,
-    "수신처가 재무팀이어야 합니다",
-  ];
-  return rules.slice(0, stage + 1);
+// 풀에서 서로 다른 4개를 순서까지 무작위로 뽑는다(Fisher-Yates).
+// rand가 항상 최댓값에 가까우면 섞이지 않아 풀의 앞 4개가 그대로 나온다.
+export function pickRules(rand: Random): RuleKey[] {
+  const pool = [...RULE_POOL];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, RULES_PER_ROUND);
+}
+
+export function approvalRules(
+  stage: number,
+  today: Date,
+  rules: RuleKey[] = DEFAULT_RULES
+): string[] {
+  return rules.slice(0, stage + 1).map((key) => RULE_TEXT[key](today));
 }
 
 export function makeDocument(
   stage: number,
   rand: Random,
-  today: Date
+  today: Date,
+  rules: RuleKey[] = DEFAULT_RULES
 ): ApprovalDocument {
   const { limitMs, trapRatio } = STAGES[stage];
   const drafter = pick(DRAFTERS, rand);
@@ -127,11 +179,14 @@ export function makeDocument(
     writtenOn: addDays(today, -Math.floor(rand() * 10)),
     recipient: "재무팀",
     signature: drafter.split(" ")[0],
+    attachments: 1 + Math.floor(rand() * 4),
+    approved: true,
+    docNo: `${today.getFullYear()}-${String(1 + Math.floor(rand() * 899)).padStart(3, "0")}`,
     violation: null,
     limitMs,
   };
   if (rand() < trapRatio) {
-    const violation = pick(RULE_KEYS.slice(0, stage + 1), rand);
+    const violation = pick(rules.slice(0, stage + 1), rand);
     doc.violation = violation;
     if (violation === "sign") doc.signature = null;
     if (violation === "amount") {
@@ -144,22 +199,30 @@ export function makeDocument(
     if (violation === "recipient") {
       doc.recipient = pick(WRONG_RECIPIENTS, rand);
     }
+    if (violation === "attach") doc.attachments = 0;
+    if (violation === "approver") doc.approved = false;
+    if (violation === "minAmount") {
+      doc.amount = 100 + Math.floor((rand() * (AMOUNT_MIN - 200)) / 100) * 100;
+    }
+    if (violation === "docNo") doc.docNo = null;
   }
   return doc;
 }
 
 export function startRound(now: number, rand: Random, today: Date): Round {
+  const rules = pickRules(rand);
   return {
     startedAt: now,
     today,
     rand,
+    rules,
     stage: 0,
     score: 0,
     strikes: 0,
     correct: 0,
     handled: 0,
     missed: 0,
-    doc: makeDocument(0, rand, today),
+    doc: makeDocument(0, rand, today, rules),
     docShownAt: now,
     stamped: null,
     feedback: null,
@@ -183,7 +246,7 @@ export function advance(round: Round, now: number): Round {
     if (next.strikes >= MAX_STRIKES) return { ...next, over: "strikes" };
     return {
       ...next,
-      doc: makeDocument(stage, next.rand, next.today),
+      doc: makeDocument(stage, next.rand, next.today, next.rules),
       docShownAt: now,
       stamped: null,
       feedback: null,
